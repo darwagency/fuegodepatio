@@ -44,14 +44,14 @@ export default function Home() {
     <>
       <a
         href="#main-content"
-        className="sr-only z-[100] rounded-lg bg-brand-gold px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-brand-charcoal focus:not-sr-only focus:absolute focus:left-4 focus:top-4"
+        className="skip-link"
       >
         Saltar al contenido principal
       </a>
 
       <Header />
 
-      <main id="main-content" className="flex-1 pt-[64px] md:pt-[72px]">
+      <main id="main-content" tabIndex={-1} className="flex-1 pt-[64px] md:pt-[72px]">
         <section className="hero-section relative overflow-hidden bg-brand-charcoal text-brand-cream">
           <div className="hero-grid mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="hero-copy">

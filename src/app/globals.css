@@ -486,6 +486,38 @@ section h2 {
   outline-offset: 2px;
 }
 
+/* Keep the skip link clipped until it receives keyboard focus. */
+.skip-link {
+  position: fixed;
+  z-index: 100;
+  top: 1rem;
+  left: 1rem;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border-radius: 0.5rem;
+  background: var(--brand-gold);
+  color: var(--brand-charcoal);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.skip-link:focus-visible {
+  width: auto;
+  height: auto;
+  max-width: calc(100vw - 2rem);
+  margin: 0;
+  padding: 0.625rem 1rem;
+  overflow: visible;
+  clip-path: none;
+  white-space: normal;
+}
+
 [data-reveal] {
   opacity: 1;
   transform: none;

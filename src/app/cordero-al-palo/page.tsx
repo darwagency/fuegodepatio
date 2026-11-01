@@ -42,13 +42,13 @@ export default function CorderoAlPaloPage() {
     <>
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 z-[100] rounded-lg bg-brand-gold px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-brand-charcoal"
+        className="skip-link"
       >
         Saltar al contenido principal
       </a>
       <Header />
 
-      <main id="main-content" className="flex-1 pt-[64px] md:pt-[72px]">
+      <main id="main-content" tabIndex={-1} className="flex-1 pt-[64px] md:pt-[72px]">
         <section className="hero-section relative overflow-hidden bg-brand-charcoal py-12 text-brand-cream lg:py-20">
           <div className="mx-auto grid max-w-7xl grid-cols-1 items-center gap-8 px-4 sm:px-6 lg:grid-cols-2 lg:gap-16 lg:px-8">
             <div className="w-full max-w-[22.5rem] space-y-6 lg:max-w-2xl">
