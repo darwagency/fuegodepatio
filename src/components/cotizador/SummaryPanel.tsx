@@ -7,6 +7,7 @@ import {
   IconAlert,
   IconCode,
   IconCopy,
+  IconEye,
   IconFileText,
   IconListPlus,
   IconShare,
@@ -20,6 +21,7 @@ interface SummaryPanelProps {
   mode: "sidebar" | "full";
   isExportingPdf: boolean;
   onExportPdf: () => void;
+  onOpenPdfPreview?: () => void;
   onOpenJsonExport: () => void;
   onOpenJsonImport: () => void;
   onCopyWhatsApp: () => void;
@@ -34,6 +36,7 @@ export default function SummaryPanel({
   mode,
   isExportingPdf,
   onExportPdf,
+  onOpenPdfPreview,
   onOpenJsonExport,
   onOpenJsonImport,
   onCopyWhatsApp,
@@ -137,6 +140,17 @@ export default function SummaryPanel({
             <IconFileText className="size-4" />
             <span>{isExportingPdf ? "Generando PDF..." : "Exportar PDF"}</span>
           </button>
+
+          {onOpenPdfPreview && (
+            <button
+              type="button"
+              onClick={onOpenPdfPreview}
+              className="col-span-2 inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-brand-gold/45 bg-brand-gold/12 px-3 text-xs font-bold text-brand-gold transition hover:bg-brand-gold/22"
+            >
+              <IconEye className="size-4" />
+              <span>Vista previa PDF en vivo</span>
+            </button>
+          )}
 
           <button
             type="button"

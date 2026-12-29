@@ -22,6 +22,7 @@ import {
   IconCalendar,
   IconCheck,
   IconCode,
+  IconEye,
   IconFileText,
   IconLayers,
   IconListPlus,
@@ -32,6 +33,7 @@ import {
 import JsonModal from "./JsonModal";
 import LoginGate from "./LoginGate";
 import MenuTab from "./MenuTab";
+import PdfPreviewPanel from "./PdfPreviewPanel";
 import PresetsModal from "./PresetsModal";
 import SummaryPanel from "./SummaryPanel";
 import TarifasTab from "./TarifasTab";
@@ -44,7 +46,8 @@ type TabId =
   | "menu"
   | "extras"
   | "tarifas"
-  | "resumen";
+  | "resumen"
+  | "vista_pdf";
 
 const TABS: Array<{
   id: TabId;
@@ -57,6 +60,7 @@ const TABS: Array<{
   { id: "extras", label: "Extras", icon: IconLayers },
   { id: "tarifas", label: "Tarifas", icon: IconSliders },
   { id: "resumen", label: "Resumen", icon: IconFileText },
+  { id: "vista_pdf", label: "Vista PDF", icon: IconEye },
 ];
 
 function loadInitialDraft(): QuoteDocumentV1 {
@@ -115,6 +119,7 @@ function CotizadorWorkspace({
       : loadInitialDraft()
   );
   const [activeTab, setActiveTab] = useState<TabId>("evento");
+  const [sidebarMode, setSidebarMode] = useState<"resumen" | "pdf">("resumen");
   const [jsonModal, setJsonModal] = useState<{
     open: boolean;
     mode: "export" | "import";
@@ -659,9 +664,21 @@ function CotizadorWorkspace({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_370px] lg:items-start">
-          {/* Left Editor / Full Summary */}
+      <main
+        className={`mx-auto w-full flex-1 px-3 py-4 sm:px-6 sm:py-6 ${
+          sidebarMode === "pdf" && activeTab !== "vista_pdf"
+            ? "max-w-[1440px]"
+            : "max-w-7xl"
+        }`}
+      >
+        <div
+          className={`grid grid-cols-1 gap-6 lg:items-start ${
+            sidebarMode === "pdf" && activeTab !== "vista_pdf"
+              ? "lg:grid-cols-[minmax(0,1fr)_440px] xl:grid-cols-[minmax(0,1fr)_540px]"
+              : "lg:grid-cols-[minmax(0,1fr)_370px]"
+          }`}
+        >
+          {/* Left Editor / Full Summary / Full PDF Preview */}
           <div className="min-w-0">
             {activeTab === "evento" && (
               <EventoTab
@@ -701,6 +718,7 @@ function CotizadorWorkspace({
                 mode="full"
                 isExportingPdf={isExportingPdf}
                 onExportPdf={handleExportPdf}
+                onOpenPdfPreview={() => setActiveTab("vista_pdf")}
                 onOpenJsonExport={() =>
                   setJsonModal({ open: true, mode: "export" })
                 }
@@ -713,31 +731,86 @@ function CotizadorWorkspace({
                 onOpenPresets={() => setPresetsOpen(true)}
               />
             )}
+            {activeTab === "vista_pdf" && (
+              <PdfPreviewPanel
+                doc={doc}
+                breakdown={breakdown}
+                mode="full"
+                isExportingPdf={isExportingPdf}
+                onExportPdf={handleExportPdf}
+                onChange={updateDoc}
+              />
+            )}
           </div>
 
-          {/* Sticky Desktop Sidebar Summary */}
+          {/* Sticky Desktop Sidebar Summary / Live PDF Preview */}
           <aside
             className={`hidden lg:sticky lg:block ${
               embedded ? "lg:top-[156px]" : "lg:top-[116px]"
             }`}
           >
-            <SummaryPanel
-              doc={doc}
-              breakdown={breakdown}
-              mode="sidebar"
-              isExportingPdf={isExportingPdf}
-              onExportPdf={handleExportPdf}
-              onOpenJsonExport={() =>
-                setJsonModal({ open: true, mode: "export" })
-              }
-              onOpenJsonImport={() =>
-                setJsonModal({ open: true, mode: "import" })
-              }
-              onCopyWhatsApp={handleCopyWhatsApp}
-              onToggleBarQuick={handleToggleBarQuick}
-              onJumpToCustom={() => setActiveTab("a_medida")}
-              onOpenPresets={() => setPresetsOpen(true)}
-            />
+            {activeTab !== "vista_pdf" && (
+              <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl border border-brand-charcoal/12 bg-white p-1 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => setSidebarMode("resumen")}
+                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                    sidebarMode === "resumen"
+                      ? "bg-brand-charcoal text-brand-gold shadow-xs"
+                      : "text-brand-charcoal/70 hover:bg-brand-cream/60"
+                  }`}
+                >
+                  <IconFileText className="size-3.5" />
+                  <span>Resumen</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarMode("pdf")}
+                  className={`inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                    sidebarMode === "pdf"
+                      ? "bg-brand-charcoal text-brand-gold shadow-xs"
+                      : "text-brand-charcoal/70 hover:bg-brand-cream/60"
+                  }`}
+                >
+                  <IconEye className="size-3.5" />
+                  <span>Vista PDF en vivo</span>
+                </button>
+              </div>
+            )}
+
+            {activeTab !== "vista_pdf" && sidebarMode === "pdf" ? (
+              <PdfPreviewPanel
+                doc={doc}
+                breakdown={breakdown}
+                mode="sidebar"
+                isExportingPdf={isExportingPdf}
+                onExportPdf={handleExportPdf}
+                onExpandFull={() => setActiveTab("vista_pdf")}
+              />
+            ) : (
+              <SummaryPanel
+                doc={doc}
+                breakdown={breakdown}
+                mode="sidebar"
+                isExportingPdf={isExportingPdf}
+                onExportPdf={handleExportPdf}
+                onOpenPdfPreview={
+                  activeTab === "vista_pdf"
+                    ? undefined
+                    : () => setSidebarMode("pdf")
+                }
+                onOpenJsonExport={() =>
+                  setJsonModal({ open: true, mode: "export" })
+                }
+                onOpenJsonImport={() =>
+                  setJsonModal({ open: true, mode: "import" })
+                }
+                onCopyWhatsApp={handleCopyWhatsApp}
+                onToggleBarQuick={handleToggleBarQuick}
+                onJumpToCustom={() => setActiveTab("a_medida")}
+                onOpenPresets={() => setPresetsOpen(true)}
+              />
+            )}
           </aside>
         </div>
       </main>

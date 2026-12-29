@@ -31,6 +31,21 @@ function pdfSafe(input: string): string {
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, "");
 }
 
+let cachedLogoPromise: Promise<string | null> | null = null;
+
+function getCachedLogoDataUrl(url: string): Promise<string | null> {
+  if (typeof window === "undefined") {
+    return fetchResizedLogoDataUrl(url);
+  }
+  if (!cachedLogoPromise) {
+    cachedLogoPromise = fetchResizedLogoDataUrl(url).then((result) => {
+      if (!result) cachedLogoPromise = null;
+      return result;
+    });
+  }
+  return cachedLogoPromise;
+}
+
 async function fetchResizedLogoDataUrl(url: string, maxWidth = 480): Promise<string | null> {
   try {
     const res = await fetch(url);
@@ -76,14 +91,14 @@ async function fetchResizedLogoDataUrl(url: string, maxWidth = 480): Promise<str
   }
 }
 
-export async function exportQuoteToPdf(
+async function buildQuotePdfDocument(
   doc: QuoteDocumentV1,
   breakdown: QuoteBreakdown
-): Promise<string> {
+) {
   const [{ jsPDF }, autoTableModule, logoDataUrl] = await Promise.all([
     import("jspdf"),
     import("jspdf-autotable"),
-    fetchResizedLogoDataUrl("/brand/logo-claro.png"),
+    getCachedLogoDataUrl("/brand/logo-claro.png"),
   ]);
 
   const autoTable = autoTableModule.default;
@@ -864,6 +879,30 @@ export async function exportQuoteToPdf(
   }
 
   const filename = buildQuoteFilename(doc, "pdf");
+  return { pdf, filename, pageCount };
+}
+
+export async function generateQuotePdfPreview(
+  doc: QuoteDocumentV1,
+  breakdown: QuoteBreakdown
+): Promise<{
+  blob: Blob;
+  bytes: Uint8Array;
+  filename: string;
+  pageCount: number;
+}> {
+  const { pdf, filename, pageCount } = await buildQuotePdfDocument(doc, breakdown);
+  const buffer = pdf.output("arraybuffer");
+  const bytes = new Uint8Array(buffer);
+  const blob = new Blob([buffer], { type: "application/pdf" });
+  return { blob, bytes, filename, pageCount };
+}
+
+export async function exportQuoteToPdf(
+  doc: QuoteDocumentV1,
+  breakdown: QuoteBreakdown
+): Promise<string> {
+  const { pdf, filename } = await buildQuotePdfDocument(doc, breakdown);
   pdf.save(filename);
   return filename;
 }
