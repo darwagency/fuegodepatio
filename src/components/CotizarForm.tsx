@@ -99,6 +99,7 @@ interface CotizarFormProps {
 }
 
 export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
+  const [submittedNotice, setSubmittedNotice] = useState(false);
   const [formData, setFormData] = useState<FormState>(() => {
     if (!defaultServicio) return initialState;
 
@@ -216,6 +217,31 @@ export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
     blocks.push("", "Quedo atento/a a su disponibilidad y propuesta. ¡Muchas gracias!");
 
     const message = blocks.join("\n");
+    try {
+      void fetch("/api/leads/public", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nombre,
+          telefono,
+          fecha: formData.fecha,
+          comuna,
+          tipoEvento: formData.tipoEvento,
+          otroTipoEvento: formData.otroTipoEvento.trim(),
+          espacioTrabajo: formData.espacioTrabajo,
+          otroEspacioTrabajo: formData.otroEspacioTrabajo.trim(),
+          invitados: Number(invitados) || 50,
+          gastronomia,
+          adicionales,
+        }),
+        keepalive: true,
+      }).catch(() => {
+        // Non-blocking fallback: WhatsApp flow always continues
+      });
+    } catch {
+      // Ignore network construction issues
+    }
+    setSubmittedNotice(true);
     window.open(
       `https://api.whatsapp.com/send?phone=56965252532&text=${encodeURIComponent(message)}`,
       "_blank",
@@ -469,6 +495,15 @@ export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
           Hablar por WhatsApp
         </Button>
       </div>
+
+      {submittedNotice && (
+        <p
+          role="status"
+          className="rounded-xl border border-brand-gold/40 bg-brand-gold/10 px-4 py-2.5 text-center text-xs font-semibold text-brand-gold"
+        >
+          ¡Listo! Registramos tu solicitud y abrimos WhatsApp.
+        </p>
+      )}
     </form>
   );
 }

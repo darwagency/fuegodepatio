@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { calculateQuote } from "@/lib/cotizador/calculator";
 import { exportQuoteToPdf } from "@/lib/cotizador/pdf";
 import {
@@ -10,12 +12,15 @@ import {
   formatClp,
   parseAndValidateQuoteJson,
 } from "@/lib/cotizador/schema";
-import type { QuoteDocumentV1 } from "@/lib/cotizador/types";
+import type { EventType, QuoteDocumentV1, QuoteFormat } from "@/lib/cotizador/types";
+import type { CrmDealRow, CrmQuoteRow } from "@/components/crm/types";
+import { DEAL_STAGE_MAP } from "@/lib/crm/constants";
 import CustomBuilderTab from "./CustomBuilderTab";
 import EventoTab from "./EventoTab";
 import ExtrasTab from "./ExtrasTab";
 import {
   IconCalendar,
+  IconCheck,
   IconCode,
   IconFileText,
   IconLayers,
@@ -69,8 +74,46 @@ function loadInitialDraft(): QuoteDocumentV1 {
   return createDefaultQuote("blank");
 }
 
-function CotizadorWorkspace({ logout }: { logout: () => void }) {
-  const [doc, setDoc] = useState<QuoteDocumentV1>(loadInitialDraft);
+function guessFormatFromDeal(deal: CrmDealRow): QuoteFormat {
+  const joined = deal.interestedGastronomy.join(" ").toLowerCase();
+  if (joined.includes("buffet")) return "buffet_asador";
+  if (joined.includes("piqueo")) return "piqueo_parrilla";
+  if (joined.includes("cóctel") || joined.includes("coctel")) return "coctel_malon";
+  return "libre";
+}
+
+function mapEventTypeFromDeal(raw: string): EventType {
+  if (
+    raw === "matrimonio" ||
+    raw === "cumpleanos" ||
+    raw === "corporativo" ||
+    raw === "celebracion" ||
+    raw === "otro"
+  ) {
+    return raw;
+  }
+  return "otro";
+}
+
+interface CotizadorWorkspaceProps {
+  logout?: () => void;
+  embedded?: boolean;
+  initialQuoteDbId?: number | null;
+  initialDealId?: number | null;
+}
+
+function CotizadorWorkspace({
+  logout,
+  embedded = false,
+  initialQuoteDbId = null,
+  initialDealId = null,
+}: CotizadorWorkspaceProps) {
+  const router = useRouter();
+  const [doc, setDoc] = useState<QuoteDocumentV1>(() =>
+    embedded && (initialQuoteDbId || initialDealId)
+      ? createDefaultQuote("blank")
+      : loadInitialDraft()
+  );
   const [activeTab, setActiveTab] = useState<TabId>("evento");
   const [jsonModal, setJsonModal] = useState<{
     open: boolean;
@@ -83,20 +126,138 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
     tone: "ok" | "warn" | "error";
   } | null>(null);
 
-  const showToast = (
-    message: string,
-    tone: "ok" | "warn" | "error" = "ok"
-  ) => {
-    setToast({ message, tone });
-  };
+  // CRM integration state
+  const [deals, setDeals] = useState<CrmDealRow[]>([]);
+  const [savedQuoteDbId, setSavedQuoteDbId] = useState<number | null>(
+    initialQuoteDbId
+  );
+  const [linkedDealId, setLinkedDealId] = useState<number | null>(initialDealId);
+  const [isDirty, setIsDirty] = useState(false);
+  const [isSavingCrm, setIsSavingCrm] = useState(false);
+  const [isSyncingPayments, setIsSyncingPayments] = useState(false);
+  const [isHydratingCrm, setIsHydratingCrm] = useState(
+    Boolean(embedded && (initialQuoteDbId || initialDealId))
+  );
+  const hydratedRef = useRef(false);
+
+  const showToast = useCallback(
+    (message: string, tone: "ok" | "warn" | "error" = "ok") => {
+      setToast({ message, tone });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 3200);
+    const t = window.setTimeout(() => setToast(null), 3400);
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Auto-save draft locally
+  // Load CRM deals list & hydrate quote/deal when embedded
+  useEffect(() => {
+    if (!embedded) return;
+
+    let cancelled = false;
+    async function hydrate() {
+      try {
+        const dealsRes = await fetch("/api/crm/deals", { cache: "no-store" });
+        if (dealsRes.ok && !cancelled) {
+          const j = await dealsRes.json();
+          setDeals(j.deals || []);
+        }
+
+        if (hydratedRef.current) return;
+        hydratedRef.current = true;
+
+        if (initialQuoteDbId) {
+          const qRes = await fetch(`/api/crm/quotes/${initialQuoteDbId}`, {
+            cache: "no-store",
+          });
+          if (qRes.ok && !cancelled) {
+            const j = (await qRes.json()) as { quote: CrmQuoteRow };
+            if (j.quote?.documentJson) {
+              const parsed = parseAndValidateQuoteJson(
+                JSON.stringify(j.quote.documentJson)
+              );
+              if (parsed.ok) {
+                setDoc(parsed.doc);
+                setSavedQuoteDbId(j.quote.id);
+                setLinkedDealId(j.quote.dealId);
+                setIsDirty(false);
+              }
+            }
+          } else if (!cancelled) {
+            showToast("No se pudo cargar la cotización desde el CRM", "error");
+          }
+        } else if (initialDealId) {
+          const dRes = await fetch(`/api/crm/deals/${initialDealId}`, {
+            cache: "no-store",
+          });
+          if (dRes.ok && !cancelled) {
+            const j = (await dRes.json()) as { deal: CrmDealRow };
+            const deal = j.deal;
+            if (deal) {
+              const base = createDefaultQuote("blank");
+              const guessedFormat = guessFormatFromDeal(deal);
+              setDoc({
+                ...base,
+                format: guessedFormat,
+                event: {
+                  ...base.event,
+                  clientName: deal.clientName,
+                  eventTitle: deal.title,
+                  eventType: mapEventTypeFromDeal(deal.eventType),
+                  eventTypeCustom: deal.eventTypeCustom || "",
+                  date: deal.eventDate ? String(deal.eventDate).slice(0, 10) : base.event.date,
+                  timeRange: deal.timeRange || "Por confirmar",
+                  location: deal.venueName
+                    ? `${deal.comuna} (${deal.venueName})`.trim()
+                    : deal.comuna,
+                  workSpace: deal.workSpace || "",
+                  pax: deal.pax || 50,
+                  contactPhone: deal.clientPhone || "",
+                  contactEmail: deal.clientEmail || "",
+                  channel:
+                    deal.channel === "matrimonios_cl" ? "matrimonios_cl" : "directo",
+                  notes: deal.notes || "",
+                },
+                menu: {
+                  ...base.menu,
+                  corderoCount: deal.interestedGastronomy.some((g) =>
+                    g.toLowerCase().includes("cordero")
+                  )
+                    ? 1
+                    : 0,
+                  mesonCampestre: guessedFormat === "piqueo_parrilla",
+                  tableware:
+                    guessedFormat === "buffet_asador"
+                      ? "vajilla_completa"
+                      : "desechables",
+                },
+                commercial: {
+                  ...base.commercial,
+                  matrimoniosClDiscount: deal.channel === "matrimonios_cl",
+                },
+              });
+              setLinkedDealId(deal.id);
+              setSavedQuoteDbId(null);
+              setIsDirty(true);
+              showToast(`Datos cargados desde "${deal.title}"`, "ok");
+            }
+          }
+        }
+      } finally {
+        if (!cancelled) setIsHydratingCrm(false);
+      }
+    }
+
+    void hydrate();
+    return () => {
+      cancelled = true;
+    };
+  }, [embedded, initialDealId, initialQuoteDbId, showToast]);
+
+  // Auto-save draft locally (standalone / backup)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
@@ -115,10 +276,90 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
     doc.customSections.length;
 
   const updateDoc = (updater: (prev: QuoteDocumentV1) => QuoteDocumentV1) => {
+    setIsDirty(true);
     setDoc((prev) => ({
       ...updater(prev),
       updatedAt: new Date().toISOString(),
     }));
+  };
+
+  const handleSaveToCrm = async (createNewVersion = false) => {
+    if (!embedded || isSavingCrm) return;
+    setIsSavingCrm(true);
+    try {
+      const shouldCreate = createNewVersion || !savedQuoteDbId;
+      const url = shouldCreate
+        ? "/api/crm/quotes"
+        : `/api/crm/quotes/${savedQuoteDbId}`;
+      const method = shouldCreate ? "POST" : "PATCH";
+
+      const res = await fetch(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          document: doc,
+          dealId: linkedDealId,
+          autoCreateDeal: !linkedDealId,
+          createNewVersion,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(json.error || "No se pudo guardar en CRM", "error");
+        return;
+      }
+
+      const saved = json.quote as CrmQuoteRow;
+      if (saved.documentJson) {
+        const parsed = parseAndValidateQuoteJson(
+          JSON.stringify(saved.documentJson)
+        );
+        if (parsed.ok) setDoc(parsed.doc);
+      }
+      setSavedQuoteDbId(saved.id);
+      if (saved.dealId) setLinkedDealId(saved.dealId);
+      setIsDirty(false);
+
+      // Refresh deals list in case a new deal was auto-created
+      const dealsRes = await fetch("/api/crm/deals", { cache: "no-store" });
+      if (dealsRes.ok) {
+        const dj = await dealsRes.json();
+        setDeals(dj.deals || []);
+      }
+
+      router.replace(`/crm/cotizador?quoteId=${saved.id}`, { scroll: false });
+      showToast(
+        createNewVersion
+          ? `Nueva versión guardada: ${saved.quoteNumber} (v${saved.version})`
+          : `Guardado en Neon CRM: ${saved.quoteNumber}`,
+        "ok"
+      );
+    } catch {
+      showToast("Error de red al guardar en CRM", "error");
+    } finally {
+      setIsSavingCrm(false);
+    }
+  };
+
+  const handleSyncPayments = async () => {
+    if (!savedQuoteDbId || !linkedDealId || isSyncingPayments) return;
+    setIsSyncingPayments(true);
+    try {
+      const res = await fetch(`/api/crm/quotes/${savedQuoteDbId}/sync-payments`, {
+        method: "POST",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        showToast(json.error || "No se pudieron sincronizar cuotas", "error");
+        return;
+      }
+      showToast(
+        `Cuotas sincronizadas en el evento (${json.createdCount} creada/s)`,
+        "ok"
+      );
+    } finally {
+      setIsSyncingPayments(false);
+    }
   };
 
   const handleExportPdf = async () => {
@@ -170,6 +411,7 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
 
   const handleLoadJson = (nextDoc: QuoteDocumentV1, warnings: string[]) => {
     setDoc(nextDoc);
+    setIsDirty(true);
     setActiveTab("resumen");
     if (warnings.length > 0) {
       showToast(`JSON cargado con ${warnings.length} aviso(s)`, "warn");
@@ -180,6 +422,7 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
 
   const handleSelectPreset = (nextDoc: QuoteDocumentV1, label: string) => {
     setDoc(nextDoc);
+    setIsDirty(true);
     if (!nextDoc.meta.templateName) {
       setActiveTab("a_medida");
     }
@@ -188,25 +431,49 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
 
   const handleStartBlank = (blankDoc: QuoteDocumentV1) => {
     setDoc(blankDoc);
+    setSavedQuoteDbId(null);
+    setIsDirty(true);
     showToast("Cotización en blanco lista (modo libre)", "ok");
   };
+
+  if (isHydratingCrm) {
+    return (
+      <div className="cotizador-app flex min-h-[70svh] items-center justify-center bg-brand-cream px-4">
+        <div className="flex items-center gap-3 text-brand-charcoal/80">
+          <div className="size-6 animate-spin rounded-full border-2 border-brand-gold border-t-transparent" />
+          <span className="text-sm font-semibold">
+            Cargando datos desde Neon CRM...
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="cotizador-app flex min-h-[100svh] flex-col pb-24 lg:pb-10">
       {/* Top Bar */}
-      <header className="sticky top-0 z-40 border-b border-brand-cream/10 bg-brand-charcoal text-brand-cream shadow-md">
+      <header className="sticky top-0 z-30 border-b border-brand-cream/10 bg-brand-charcoal text-brand-cream shadow-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Image
-              src="/brand/isotipo-fogata.png"
-              alt="Fuego de Patio"
-              width={36}
-              height={36}
-              className="size-8 shrink-0 object-contain sm:size-9"
-            />
+            {embedded ? (
+              <Link
+                href="/crm/cotizaciones"
+                className="inline-flex min-h-8 shrink-0 items-center rounded-lg border border-brand-cream/20 bg-white/5 px-2 text-[11px] font-bold text-brand-gold hover:bg-white/10 lg:hidden"
+              >
+                ← CRM
+              </Link>
+            ) : (
+              <Image
+                src="/brand/isotipo-fogata.png"
+                alt="Fuego de Patio"
+                width={36}
+                height={36}
+                className="size-8 shrink-0 object-contain sm:size-9"
+              />
+            )}
             <div className="min-w-0">
               <p className="ctz-display truncate text-base font-bold leading-tight text-brand-cream sm:text-lg">
-                Cotizador Interno
+                Cotizador Fuego de Patio
               </p>
               <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-brand-gold">
                 {doc.meta.quoteId} · v{doc.meta.version} ·{" "}
@@ -216,6 +483,23 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {embedded && (
+              <button
+                type="button"
+                onClick={() => void handleSaveToCrm(false)}
+                disabled={isSavingCrm}
+                className="hidden sm:inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:opacity-60"
+              >
+                <IconCheck className="size-3.5" />
+                <span>
+                  {isSavingCrm
+                    ? "Guardando..."
+                    : savedQuoteDbId
+                    ? "Guardar"
+                    : "Guardar en CRM"}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setJsonModal({ open: true, mode: "export" })}
@@ -234,17 +518,107 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
               <IconFileText className="size-4" />
               <span>{isExportingPdf ? "..." : "PDF"}</span>
             </button>
-            <button
-              type="button"
-              onClick={logout}
-              aria-label="Cerrar sesión"
-              title="Cerrar sesión"
-              className="inline-flex size-9 items-center justify-center rounded-xl border border-brand-cream/15 text-brand-cream/80 transition hover:bg-white/10 hover:text-brand-gold"
-            >
-              <IconLogout className="size-4" />
-            </button>
+            {logout && (
+              <button
+                type="button"
+                onClick={logout}
+                aria-label="Cerrar sesión"
+                title="Cerrar sesión"
+                className="inline-flex size-9 items-center justify-center rounded-xl border border-brand-cream/15 text-brand-cream/80 transition hover:bg-white/10 hover:text-brand-gold"
+              >
+                <IconLogout className="size-4" />
+              </button>
+            )}
           </div>
         </div>
+
+        {/* CRM Sync Bar */}
+        {embedded && (
+          <div className="border-t border-brand-cream/10 bg-[#231811] px-3 py-2 sm:px-6">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold ${
+                    isDirty
+                      ? "bg-amber-500/20 text-amber-300"
+                      : savedQuoteDbId
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "bg-white/10 text-brand-cream/75"
+                  }`}
+                >
+                  <span
+                    className={`size-1.5 rounded-full ${
+                      isDirty
+                        ? "bg-amber-400"
+                        : savedQuoteDbId
+                        ? "bg-emerald-400"
+                        : "bg-brand-cream/60"
+                    }`}
+                  />
+                  {isDirty
+                    ? "Cambios sin guardar"
+                    : savedQuoteDbId
+                    ? `Guardado en Neon CRM · ${doc.meta.quoteId}`
+                    : "Borrador nuevo"}
+                </span>
+
+                <select
+                  value={linkedDealId ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLinkedDealId(val ? Number(val) : null);
+                    setIsDirty(true);
+                  }}
+                  aria-label="Evento vinculado en CRM"
+                  className="w-full min-w-0 rounded-lg border border-brand-cream/20 bg-brand-charcoal px-2.5 py-1.5 text-[11px] font-semibold text-brand-cream focus:border-brand-gold focus:outline-none sm:w-auto sm:max-w-xs sm:py-1"
+                >
+                  <option value="">
+                    Crear cliente y evento automáticamente
+                  </option>
+                  {deals.map((d) => {
+                    const st = DEAL_STAGE_MAP.get(d.stage)?.shortLabel ?? d.stage;
+                    return (
+                      <option key={d.id} value={d.id}>
+                        [{st}] {d.title} ({d.pax}p)
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {savedQuoteDbId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveToCrm(true)}
+                    disabled={isSavingCrm}
+                    className="rounded-lg border border-brand-cream/20 bg-white/5 px-2.5 py-1 font-bold text-brand-cream transition hover:bg-white/10 disabled:opacity-50"
+                  >
+                    Guardar v{doc.meta.version + 1}
+                  </button>
+                )}
+                {savedQuoteDbId && linkedDealId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSyncPayments()}
+                    disabled={isSyncingPayments}
+                    className="rounded-lg border border-brand-gold/40 bg-brand-gold/15 px-2.5 py-1 font-bold text-brand-gold transition hover:bg-brand-gold/25 disabled:opacity-50"
+                  >
+                    {isSyncingPayments ? "Sincronizando..." : "Sincronizar cuotas"}
+                  </button>
+                )}
+                {linkedDealId && (
+                  <Link
+                    href={`/crm/eventos/${linkedDealId}`}
+                    className="rounded-lg bg-white/10 px-2.5 py-1 font-bold text-brand-cream transition hover:bg-white/15"
+                  >
+                    Ver evento →
+                  </Link>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Step Tabs */}
         <nav
@@ -342,7 +716,11 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
           </div>
 
           {/* Sticky Desktop Sidebar Summary */}
-          <aside className="hidden lg:sticky lg:top-[116px] lg:block">
+          <aside
+            className={`hidden lg:sticky lg:block ${
+              embedded ? "lg:top-[156px]" : "lg:top-[116px]"
+            }`}
+          >
             <SummaryPanel
               doc={doc}
               breakdown={breakdown}
@@ -369,7 +747,8 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-gold">
-              {doc.commercial.includeIva ? "Total c/ IVA" : "Total Neto"} · {doc.event.pax} PAX
+              {doc.commercial.includeIva ? "Total c/ IVA" : "Total Neto"} ·{" "}
+              {doc.event.pax} PAX
             </p>
             <div className="flex items-baseline gap-2">
               <span className="cotizador-tabular text-lg font-extrabold text-white">
@@ -386,6 +765,16 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {embedded && (
+              <button
+                type="button"
+                onClick={() => void handleSaveToCrm(false)}
+                disabled={isSavingCrm}
+                className="min-h-10 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white disabled:opacity-60"
+              >
+                {isSavingCrm ? "..." : "Guardar"}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab("resumen")}
@@ -428,7 +817,7 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
         <div
           role="status"
           aria-live="polite"
-          className={`fixed left-1/2 top-28 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 rounded-xl px-4 py-2.5 text-center text-xs font-bold shadow-xl ${
+          className={`fixed left-1/2 top-36 z-50 w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 rounded-xl px-4 py-2.5 text-center text-xs font-bold shadow-xl ${
             toast.tone === "error"
               ? "bg-red-700 text-white"
               : toast.tone === "warn"
@@ -440,6 +829,22 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
         </div>
       )}
     </div>
+  );
+}
+
+export function CotizadorCrmApp({
+  initialQuoteDbId,
+  initialDealId,
+}: {
+  initialQuoteDbId?: number | null;
+  initialDealId?: number | null;
+}) {
+  return (
+    <CotizadorWorkspace
+      embedded
+      initialQuoteDbId={initialQuoteDbId ?? null}
+      initialDealId={initialDealId ?? null}
+    />
   );
 }
 

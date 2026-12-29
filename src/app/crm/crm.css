@@ -1,0 +1,66 @@
+.crm-app {
+  min-height: 100svh;
+  background-color: var(--brand-cream);
+  color: var(--brand-charcoal);
+}
+
+/* Override unlayered global section h2 / h1-h3 rules from globals.css inside the CRM */
+.crm-app section h2,
+.crm-app h2.crm-heading {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  text-wrap: wrap;
+}
+
+.crm-app h3.crm-subheading {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+}
+
+.crm-app .crm-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.crm-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.crm-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 767px) {
+  .crm-app input,
+  .crm-app select,
+  .crm-app textarea {
+    font-size: 16px;
+  }
+
+  .crm-app .section-pad p {
+    max-inline-size: 100%;
+  }
+}
+
+/* Subtle horizontal scrollbar for Kanban columns */
+.crm-kanban-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.crm-kanban-scroll::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--brand-charcoal) 6%, transparent);
+  border-radius: 999px;
+}
+
+.crm-kanban-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--brand-ochre) 65%, transparent);
+  border-radius: 999px;
+}
+
+.crm-kanban-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--brand-gold);
+}

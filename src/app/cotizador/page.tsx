@@ -1,17 +1,16 @@
-import type { Metadata } from "next";
-import CotizadorApp from "@/components/cotizador/CotizadorApp";
-import "./cotizador.css";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = {
-  title: "Cotizador Interno | Fuego de Patio",
-  description:
-    "Herramienta interna de cotización dinámica para eventos y banquetería a fuego vivo de Fuego de Patio.",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
+export const dynamic = "force-dynamic";
 
-export default function CotizadorPage() {
-  return <CotizadorApp />;
+export default async function LegacyCotizadorRedirectPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const sp = await searchParams;
+  const qs = new URLSearchParams();
+  if (typeof sp.quoteId === "string" && sp.quoteId) qs.set("quoteId", sp.quoteId);
+  if (typeof sp.dealId === "string" && sp.dealId) qs.set("dealId", sp.dealId);
+  const query = qs.toString();
+  redirect(query ? `/crm/cotizador?${query}` : "/crm/cotizador");
 }
