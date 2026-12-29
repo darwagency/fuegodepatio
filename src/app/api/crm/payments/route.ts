@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getSql } from "@/lib/db";
 import { requireApiSession } from "@/lib/crm/auth";
 import { mapPaymentRow } from "@/lib/crm/mappers";
+import { getPaymentsList } from "@/lib/crm/queries";
 
 const createPaymentSchema = z.object({
   dealId: z.number().int().positive(),
@@ -34,69 +35,14 @@ export async function GET(request: NextRequest) {
     const status = (sp.get("status") || "").trim();
     const dealIdParam = sp.get("dealId");
 
-    const conditions: string[] = [];
-    const params: unknown[] = [];
-
-    if (status && status !== "todos") {
-      if (status === "vencido") {
-        conditions.push(
-          `(p.status = 'vencido' OR (p.status = 'pendiente' AND p.due_date < CURRENT_DATE))`
-        );
-      } else {
-        params.push(status);
-        conditions.push(`p.status = $${params.length}`);
-      }
-    }
-    if (dealIdParam && Number.isInteger(Number(dealIdParam))) {
-      params.push(Number(dealIdParam));
-      conditions.push(`p.deal_id = $${params.length}`);
-    }
-
-    const whereSql =
-      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-
-    const sql = getSql();
-    const [rows, totalsRows] = await Promise.all([
-      sql.query(
-        `
-          SELECT
-            p.*,
-            d.title AS deal_title,
-            d.event_date AS event_date,
-            c.id AS client_id,
-            c.name AS client_name,
-            c.phone AS client_phone,
-            q.quote_number AS quote_number
-          FROM payments p
-          INNER JOIN deals d ON d.id = p.deal_id
-          INNER JOIN clients c ON c.id = d.client_id
-          LEFT JOIN quotes q ON q.id = p.quote_id
-          ${whereSql}
-          ORDER BY
-            CASE WHEN p.status = 'pagado' THEN 2 WHEN p.status = 'anulado' THEN 3 ELSE 1 END,
-            p.due_date ASC NULLS LAST,
-            p.id DESC
-        `,
-        params
-      ),
-      sql`
-        SELECT
-          COALESCE(SUM(CASE WHEN status = 'pagado' THEN amount_clp ELSE 0 END), 0)::bigint AS collected_clp,
-          COALESCE(SUM(CASE WHEN status = 'pendiente' AND (due_date IS NULL OR due_date >= CURRENT_DATE) THEN amount_clp ELSE 0 END), 0)::bigint AS pending_clp,
-          COALESCE(SUM(CASE WHEN status = 'vencido' OR (status = 'pendiente' AND due_date < CURRENT_DATE) THEN amount_clp ELSE 0 END), 0)::bigint AS overdue_clp
-        FROM payments
-      `,
-    ]);
-
-    const t = totalsRows[0] || {};
-    return NextResponse.json({
-      payments: rows.map((r) => mapPaymentRow(r as Record<string, unknown>)),
-      summary: {
-        collectedClp: Number(t.collected_clp || 0),
-        pendingClp: Number(t.pending_clp || 0),
-        overdueClp: Number(t.overdue_clp || 0),
-      },
+    const data = await getPaymentsList({
+      status,
+      dealId:
+        dealIdParam && Number.isInteger(Number(dealIdParam))
+          ? Number(dealIdParam)
+          : undefined,
     });
+    return NextResponse.json(data);
   } catch (err) {
     console.error("List payments error:", err);
     return NextResponse.json(

@@ -33,6 +33,7 @@ export interface CrmClientRow {
   clientType: ClientType;
   source: LeadSource;
   notes: string;
+  isDemo: boolean;
   createdAt: string;
   updatedAt: string;
   dealsCount: number;
@@ -66,6 +67,7 @@ export interface CrmDealRow {
   nextFollowUpAt: string | null;
   lostReason: string;
   notes: string;
+  isDemo: boolean;
   quotesCount: number;
   latestQuoteId: number | null;
   latestQuoteNumber: string | null;
@@ -103,6 +105,7 @@ export interface CrmQuoteRow {
   meatTotalKg: number;
   totalBocados: number;
   totalStaff: number;
+  isDemo: boolean;
   sentAt: string | null;
   approvedAt: string | null;
   createdAt: string;
@@ -129,6 +132,7 @@ export interface CrmPaymentRow {
   paymentMethod: PaymentMethod;
   reference: string;
   notes: string;
+  isDemo: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -145,6 +149,7 @@ export interface CrmActivityRow {
   body: string;
   dueAt: string | null;
   completedAt: string | null;
+  isDemo: boolean;
   createdByName: string | null;
   createdAt: string;
 }
@@ -172,4 +177,25 @@ export interface DashboardData {
   upcomingEvents: CrmDealRow[];
   recentLeads: CrmDealRow[];
   openTasks: CrmActivityRow[];
+  hasDemoData: boolean;
+  demoDealId: number | null;
+}
+
+export interface HealthSnapshot {
+  ok: boolean;
+  provider?: string;
+  database?: string;
+  pgVersion?: string;
+  serverTime?: string;
+  latencyMs?: number;
+  counts?: {
+    clients: number;
+    deals: number;
+    quotes: number;
+    payments: number;
+    activities: number;
+    users: number;
+    demoRecords: number;
+  };
+  error?: string;
 }

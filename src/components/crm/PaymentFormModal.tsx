@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   PAYMENT_METHODS,
   PAYMENT_STATUSES,
@@ -30,9 +30,44 @@ export default function PaymentFormModal({
   onSaved,
 }: PaymentFormModalProps) {
   const isEdit = Boolean(initial?.id);
+  const [loadedDeals, setLoadedDeals] = useState(dealOptions);
+  const [loadingDeals, setLoadingDeals] = useState(false);
   const [selectedDealId, setSelectedDealId] = useState<string>(
     String(initial?.dealId ?? dealId ?? dealOptions[0]?.id ?? "")
   );
+
+  useEffect(() => {
+    if (!open || dealId || isEdit || dealOptions.length > 0) return;
+    let active = true;
+    const t = window.setTimeout(async () => {
+      setLoadingDeals(true);
+      try {
+        const res = await fetch("/api/crm/deals", { cache: "no-store" });
+        if (res.ok && active) {
+          const json = (await res.json()) as {
+            deals?: Array<{ id: number; title: string; clientName: string }>;
+          };
+          const list = (json.deals || []).map((d) => ({
+            id: d.id,
+            title: d.title,
+            clientName: d.clientName,
+          }));
+          setLoadedDeals(list);
+          if (list.length > 0) {
+            setSelectedDealId((prev) => prev || String(list[0].id));
+          }
+        }
+      } finally {
+        if (active) setLoadingDeals(false);
+      }
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(t);
+    };
+  }, [dealId, dealOptions.length, isEdit, open]);
+
+  const effectiveDeals = dealOptions.length > 0 ? dealOptions : loadedDeals;
   const [label, setLabel] = useState(initial?.label ?? "");
   const [amountClp, setAmountClp] = useState(
     initial?.amountClp !== undefined ? String(initial.amountClp) : ""
@@ -154,8 +189,10 @@ export default function PaymentFormModal({
                 required
                 className={inputClass}
               >
-                <option value="">Selecciona un evento</option>
-                {dealOptions.map((d) => (
+                <option value="">
+                  {loadingDeals ? "Cargando eventos..." : "Selecciona un evento"}
+                </option>
+                {effectiveDeals.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.title} ({d.clientName})
                   </option>

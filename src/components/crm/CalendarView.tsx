@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   DEAL_STAGE_MAP,
   formatClp,
   formatShortDateEs,
 } from "@/lib/crm/constants";
-import { StageBadge } from "./CrmBadges";
+import { DemoBadge, StageBadge } from "./CrmBadges";
 import {
   IconAlertTriangle,
   IconChevronLeft,
@@ -16,7 +16,7 @@ import {
   IconPlus,
 } from "./CrmIcons";
 import DealFormModal from "./DealFormModal";
-import type { CrmClientRow, CrmDealRow } from "./types";
+import type { CrmDealRow } from "./types";
 
 const WEEKDAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 
@@ -24,18 +24,33 @@ function toMonthKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-export default function CalendarView() {
-  const [cursor, setCursor] = useState(() => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
-  });
-  const [deals, setDeals] = useState<CrmDealRow[]>([]);
-  const [clients, setClients] = useState<CrmClientRow[]>([]);
+function parseMonthCursor(monthKey?: string): Date {
+  if (monthKey && /^\d{4}-\d{2}$/.test(monthKey)) {
+    const [y, m] = monthKey.split("-").map(Number);
+    return new Date(y, m - 1, 1);
+  }
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), 1);
+}
+
+export default function CalendarView({
+  initialDeals,
+  initialMonth,
+}: {
+  initialDeals?: CrmDealRow[];
+  initialMonth?: string;
+}) {
+  const [cursor, setCursor] = useState(() => parseMonthCursor(initialMonth));
+  const [deals, setDeals] = useState<CrmDealRow[]>(initialDeals ?? []);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialDeals);
   const [newDealOpen, setNewDealOpen] = useState(false);
 
   const monthKey = toMonthKey(cursor);
+  const loadedMonthRef = useRef<string | null>(
+    initialDeals !== undefined && initialMonth ? initialMonth : null
+  );
+
   const monthLabel = new Intl.DateTimeFormat("es-CL", {
     month: "long",
     year: "numeric",
@@ -44,17 +59,13 @@ export default function CalendarView() {
   const loadMonth = useCallback(async () => {
     setLoading(true);
     try {
-      const [dealsRes, cliRes] = await Promise.all([
-        fetch(`/api/crm/deals?month=${monthKey}`, { cache: "no-store" }),
-        fetch("/api/crm/clients", { cache: "no-store" }),
-      ]);
+      const dealsRes = await fetch(`/api/crm/deals?month=${monthKey}`, {
+        cache: "no-store",
+      });
       if (dealsRes.ok) {
         const j = await dealsRes.json();
         setDeals(j.deals || []);
-      }
-      if (cliRes.ok) {
-        const j = await cliRes.json();
-        setClients(j.clients || []);
+        loadedMonthRef.current = monthKey;
       }
     } finally {
       setLoading(false);
@@ -62,9 +73,10 @@ export default function CalendarView() {
   }, [monthKey]);
 
   useEffect(() => {
+    if (loadedMonthRef.current === monthKey) return;
     const t = window.setTimeout(() => void loadMonth(), 0);
     return () => window.clearTimeout(t);
-  }, [loadMonth]);
+  }, [loadMonth, monthKey]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, CrmDealRow[]>();
@@ -314,9 +326,12 @@ export default function CalendarView() {
                   className="block rounded-xl border border-brand-charcoal/10 bg-brand-cream/25 p-3.5 transition hover:border-brand-gold"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-bold text-brand-charcoal">
-                      {d.title}
-                    </span>
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-bold text-brand-charcoal">
+                        {d.title}
+                      </span>
+                      {d.isDemo && <DemoBadge />}
+                    </div>
                     <StageBadge stage={d.stage} />
                   </div>
                   <p className="mt-1 text-[11px] text-brand-charcoal/70">
@@ -352,7 +367,6 @@ export default function CalendarView() {
       {newDealOpen && (
         <DealFormModal
           open={newDealOpen}
-          clients={clients}
           onClose={() => setNewDealOpen(false)}
           onSaved={() => void loadMonth()}
         />

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CLIENT_TYPES,
@@ -10,17 +10,23 @@ import {
   getClientTypeLabel,
   getLeadSourceLabel,
 } from "@/lib/crm/constants";
+import { DemoBadge } from "./CrmBadges";
 import { IconPlus, IconSearch, IconWhatsApp } from "./CrmIcons";
 import ClientFormModal from "./ClientFormModal";
 import type { CrmClientRow } from "./types";
 
-export default function ClientsView() {
-  const [clients, setClients] = useState<CrmClientRow[]>([]);
-  const [loading, setLoading] = useState(true);
+export default function ClientsView({
+  initialClients,
+}: {
+  initialClients?: CrmClientRow[];
+}) {
+  const [clients, setClients] = useState<CrmClientRow[]>(initialClients ?? []);
+  const [loading, setLoading] = useState(!initialClients);
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("todos");
   const [sourceFilter, setSourceFilter] = useState("todos");
   const [modalOpen, setModalOpen] = useState(false);
+  const skipInitialFetchRef = useRef(Boolean(initialClients));
 
   const loadClients = useCallback(async () => {
     setLoading(true);
@@ -42,6 +48,10 @@ export default function ClientsView() {
   }, [search, sourceFilter, typeFilter]);
 
   useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
     const t = window.setTimeout(() => void loadClients(), 180);
     return () => window.clearTimeout(t);
   }, [loadClients]);
@@ -141,12 +151,15 @@ export default function ClientsView() {
                 clients.map((c) => (
                   <tr key={c.id} className="hover:bg-brand-cream/20">
                     <td className="px-4 py-3">
-                      <Link
-                        href={`/crm/clientes/${c.id}`}
-                        className="font-bold text-brand-charcoal hover:text-brand-ochre hover:underline"
-                      >
-                        {c.name}
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link
+                          href={`/crm/clientes/${c.id}`}
+                          className="font-bold text-brand-charcoal hover:text-brand-ochre hover:underline"
+                        >
+                          {c.name}
+                        </Link>
+                        {c.isDemo && <DemoBadge />}
+                      </div>
                       <p className="text-[11px] text-brand-charcoal/60">
                         {c.company ? `${c.company} · ` : ""}
                         {c.comuna || "Comuna por definir"}

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { and, eq, gt } from "drizzle-orm";
@@ -82,7 +83,7 @@ export async function createSession(userId: number, remember = true): Promise<st
   return token;
 }
 
-export async function getSession(): Promise<CrmSessionUser | null> {
+export const getSession = cache(async (): Promise<CrmSessionUser | null> => {
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -121,7 +122,7 @@ export async function getSession(): Promise<CrmSessionUser | null> {
   } catch {
     return null;
   }
-}
+});
 
 export async function requireApiSession(): Promise<
   | { session: CrmSessionUser; error: null }

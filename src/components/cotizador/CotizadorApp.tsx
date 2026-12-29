@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -30,13 +31,23 @@ import {
   IconSliders,
   IconUtensils,
 } from "./Icons";
-import JsonModal from "./JsonModal";
 import LoginGate from "./LoginGate";
 import MenuTab from "./MenuTab";
-import PdfPreviewPanel from "./PdfPreviewPanel";
-import PresetsModal from "./PresetsModal";
 import SummaryPanel from "./SummaryPanel";
 import TarifasTab from "./TarifasTab";
+
+const PdfPreviewPanel = dynamic(() => import("./PdfPreviewPanel"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-72 flex-col items-center justify-center rounded-2xl border border-brand-charcoal/10 bg-white/80 p-6 text-center text-xs text-brand-charcoal/60">
+      <div className="mb-3 h-7 w-7 animate-spin rounded-full border-2 border-brand-gold border-t-transparent" />
+      <p className="font-semibold text-brand-charcoal">Cargando motor de vista previa PDF...</p>
+    </div>
+  ),
+});
+
+const JsonModal = dynamic(() => import("./JsonModal"), { ssr: false });
+const PresetsModal = dynamic(() => import("./PresetsModal"), { ssr: false });
 
 const DRAFT_KEY = "fdp_cotizador_draft_v1";
 
@@ -99,11 +110,62 @@ function mapEventTypeFromDeal(raw: string): EventType {
   return "otro";
 }
 
+function buildDocFromDeal(deal: CrmDealRow): QuoteDocumentV1 {
+  const base = createDefaultQuote("blank");
+  const guessedFormat = guessFormatFromDeal(deal);
+  return {
+    ...base,
+    format: guessedFormat,
+    event: {
+      ...base.event,
+      clientName: deal.clientName,
+      eventTitle: deal.title,
+      eventType: mapEventTypeFromDeal(deal.eventType),
+      eventTypeCustom: deal.eventTypeCustom || "",
+      date: deal.eventDate ? String(deal.eventDate).slice(0, 10) : base.event.date,
+      timeRange: deal.timeRange || "Por confirmar",
+      location: deal.venueName
+        ? `${deal.comuna} (${deal.venueName})`.trim()
+        : deal.comuna,
+      workSpace: deal.workSpace || "",
+      pax: deal.pax || 50,
+      contactPhone: deal.clientPhone || "",
+      contactEmail: deal.clientEmail || "",
+      channel: deal.channel === "matrimonios_cl" ? "matrimonios_cl" : "directo",
+      notes: deal.notes || "",
+    },
+    menu: {
+      ...base.menu,
+      corderoCount: deal.interestedGastronomy.some((g) =>
+        g.toLowerCase().includes("cordero")
+      )
+        ? 1
+        : 0,
+      mesonCampestre: guessedFormat === "piqueo_parrilla",
+      tableware:
+        guessedFormat === "buffet_asador" ? "vajilla_completa" : "desechables",
+    },
+    commercial: {
+      ...base.commercial,
+      matrimoniosClDiscount: deal.channel === "matrimonios_cl",
+    },
+  };
+}
+
+function parseQuoteDoc(quote?: CrmQuoteRow | null): QuoteDocumentV1 | null {
+  if (!quote?.documentJson) return null;
+  const parsed = parseAndValidateQuoteJson(JSON.stringify(quote.documentJson));
+  return parsed.ok ? parsed.doc : null;
+}
+
 interface CotizadorWorkspaceProps {
   logout?: () => void;
   embedded?: boolean;
   initialQuoteDbId?: number | null;
   initialDealId?: number | null;
+  initialDeals?: CrmDealRow[];
+  initialQuote?: CrmQuoteRow | null;
+  initialDeal?: CrmDealRow | null;
 }
 
 function CotizadorWorkspace({
@@ -111,13 +173,24 @@ function CotizadorWorkspace({
   embedded = false,
   initialQuoteDbId = null,
   initialDealId = null,
+  initialDeals,
+  initialQuote = null,
+  initialDeal = null,
 }: CotizadorWorkspaceProps) {
   const router = useRouter();
-  const [doc, setDoc] = useState<QuoteDocumentV1>(() =>
-    embedded && (initialQuoteDbId || initialDealId)
-      ? createDefaultQuote("blank")
-      : loadInitialDraft()
+  const initialParsedQuote = useMemo(
+    () => parseQuoteDoc(initialQuote),
+    [initialQuote]
   );
+
+  const [doc, setDoc] = useState<QuoteDocumentV1>(() => {
+    if (initialParsedQuote) return initialParsedQuote;
+    if (initialDeal) return buildDocFromDeal(initialDeal);
+    if (embedded && (initialQuoteDbId || initialDealId)) {
+      return createDefaultQuote("blank");
+    }
+    return loadInitialDraft();
+  });
   const [activeTab, setActiveTab] = useState<TabId>("evento");
   const [sidebarMode, setSidebarMode] = useState<"resumen" | "pdf">("resumen");
   const [jsonModal, setJsonModal] = useState<{
@@ -132,18 +205,24 @@ function CotizadorWorkspace({
   } | null>(null);
 
   // CRM integration state
-  const [deals, setDeals] = useState<CrmDealRow[]>([]);
+  const [deals, setDeals] = useState<CrmDealRow[]>(initialDeals ?? []);
   const [savedQuoteDbId, setSavedQuoteDbId] = useState<number | null>(
-    initialQuoteDbId
+    initialQuote?.id ?? initialQuoteDbId
   );
-  const [linkedDealId, setLinkedDealId] = useState<number | null>(initialDealId);
-  const [isDirty, setIsDirty] = useState(false);
+  const [linkedDealId, setLinkedDealId] = useState<number | null>(
+    initialQuote?.dealId ?? initialDeal?.id ?? initialDealId
+  );
+  const [isDirty, setIsDirty] = useState(Boolean(!initialParsedQuote && initialDeal));
   const [isSavingCrm, setIsSavingCrm] = useState(false);
   const [isSyncingPayments, setIsSyncingPayments] = useState(false);
   const [isHydratingCrm, setIsHydratingCrm] = useState(
-    Boolean(embedded && (initialQuoteDbId || initialDealId))
+    Boolean(
+      embedded &&
+        ((initialQuoteDbId && !initialParsedQuote) ||
+          (initialDealId && !initialQuoteDbId && !initialDeal))
+    )
   );
-  const hydratedRef = useRef(false);
+  const hydratedRef = useRef(Boolean(initialParsedQuote || initialDeal));
 
   const showToast = useCallback(
     (message: string, tone: "ok" | "warn" | "error" = "ok") => {
@@ -158,17 +237,22 @@ function CotizadorWorkspace({
     return () => window.clearTimeout(t);
   }, [toast]);
 
-  // Load CRM deals list & hydrate quote/deal when embedded
+  // Client fallback hydration only when SSR props were not supplied
   useEffect(() => {
     if (!embedded) return;
+    const needDeals = initialDeals === undefined;
+    const needQuoteOrDeal = !hydratedRef.current && Boolean(initialQuoteDbId || initialDealId);
+    if (!needDeals && !needQuoteOrDeal) return;
 
     let cancelled = false;
     async function hydrate() {
       try {
-        const dealsRes = await fetch("/api/crm/deals", { cache: "no-store" });
-        if (dealsRes.ok && !cancelled) {
-          const j = await dealsRes.json();
-          setDeals(j.deals || []);
+        if (needDeals) {
+          const dealsRes = await fetch("/api/crm/deals", { cache: "no-store" });
+          if (dealsRes.ok && !cancelled) {
+            const j = await dealsRes.json();
+            setDeals(j.deals || []);
+          }
         }
 
         if (hydratedRef.current) return;
@@ -180,16 +264,12 @@ function CotizadorWorkspace({
           });
           if (qRes.ok && !cancelled) {
             const j = (await qRes.json()) as { quote: CrmQuoteRow };
-            if (j.quote?.documentJson) {
-              const parsed = parseAndValidateQuoteJson(
-                JSON.stringify(j.quote.documentJson)
-              );
-              if (parsed.ok) {
-                setDoc(parsed.doc);
-                setSavedQuoteDbId(j.quote.id);
-                setLinkedDealId(j.quote.dealId);
-                setIsDirty(false);
-              }
+            const parsedDoc = parseQuoteDoc(j.quote);
+            if (parsedDoc) {
+              setDoc(parsedDoc);
+              setSavedQuoteDbId(j.quote.id);
+              setLinkedDealId(j.quote.dealId);
+              setIsDirty(false);
             }
           } else if (!cancelled) {
             showToast("No se pudo cargar la cotización desde el CRM", "error");
@@ -202,48 +282,7 @@ function CotizadorWorkspace({
             const j = (await dRes.json()) as { deal: CrmDealRow };
             const deal = j.deal;
             if (deal) {
-              const base = createDefaultQuote("blank");
-              const guessedFormat = guessFormatFromDeal(deal);
-              setDoc({
-                ...base,
-                format: guessedFormat,
-                event: {
-                  ...base.event,
-                  clientName: deal.clientName,
-                  eventTitle: deal.title,
-                  eventType: mapEventTypeFromDeal(deal.eventType),
-                  eventTypeCustom: deal.eventTypeCustom || "",
-                  date: deal.eventDate ? String(deal.eventDate).slice(0, 10) : base.event.date,
-                  timeRange: deal.timeRange || "Por confirmar",
-                  location: deal.venueName
-                    ? `${deal.comuna} (${deal.venueName})`.trim()
-                    : deal.comuna,
-                  workSpace: deal.workSpace || "",
-                  pax: deal.pax || 50,
-                  contactPhone: deal.clientPhone || "",
-                  contactEmail: deal.clientEmail || "",
-                  channel:
-                    deal.channel === "matrimonios_cl" ? "matrimonios_cl" : "directo",
-                  notes: deal.notes || "",
-                },
-                menu: {
-                  ...base.menu,
-                  corderoCount: deal.interestedGastronomy.some((g) =>
-                    g.toLowerCase().includes("cordero")
-                  )
-                    ? 1
-                    : 0,
-                  mesonCampestre: guessedFormat === "piqueo_parrilla",
-                  tableware:
-                    guessedFormat === "buffet_asador"
-                      ? "vajilla_completa"
-                      : "desechables",
-                },
-                commercial: {
-                  ...base.commercial,
-                  matrimoniosClDiscount: deal.channel === "matrimonios_cl",
-                },
-              });
+              setDoc(buildDocFromDeal(deal));
               setLinkedDealId(deal.id);
               setSavedQuoteDbId(null);
               setIsDirty(true);
@@ -260,7 +299,7 @@ function CotizadorWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [embedded, initialDealId, initialQuoteDbId, showToast]);
+  }, [embedded, initialDealId, initialDeals, initialQuoteDbId, showToast]);
 
   // Auto-save draft locally (standalone / backup)
   useEffect(() => {
@@ -879,11 +918,13 @@ function CotizadorWorkspace({
           onLoadQuote={handleLoadJson}
         />
       )}
-      <PresetsModal
-        open={presetsOpen}
-        onClose={() => setPresetsOpen(false)}
-        onSelect={handleSelectPreset}
-      />
+      {presetsOpen && (
+        <PresetsModal
+          open={presetsOpen}
+          onClose={() => setPresetsOpen(false)}
+          onSelect={handleSelectPreset}
+        />
+      )}
 
       {/* Toast */}
       {toast && (
@@ -908,15 +949,24 @@ function CotizadorWorkspace({
 export function CotizadorCrmApp({
   initialQuoteDbId,
   initialDealId,
+  initialDeals,
+  initialQuote,
+  initialDeal,
 }: {
   initialQuoteDbId?: number | null;
   initialDealId?: number | null;
+  initialDeals?: CrmDealRow[];
+  initialQuote?: CrmQuoteRow | null;
+  initialDeal?: CrmDealRow | null;
 }) {
   return (
     <CotizadorWorkspace
       embedded
       initialQuoteDbId={initialQuoteDbId ?? null}
       initialDealId={initialDealId ?? null}
+      initialDeals={initialDeals}
+      initialQuote={initialQuote ?? null}
+      initialDeal={initialDeal ?? null}
     />
   );
 }

@@ -78,6 +78,18 @@ export function ActivityBadge({ type }: { type: ActivityType }) {
   );
 }
 
+export function DemoBadge() {
+  return (
+    <span
+      title="Registro de ejemplo cargado para probar la intranet. Puedes eliminarlo en 1 clic desde Resumen o Configuración."
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-400/60 bg-amber-100/90 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-900 whitespace-nowrap"
+    >
+      <span className="size-1.5 rounded-full bg-amber-600" />
+      DEMO
+    </span>
+  );
+}
+
 export function ModalShell({
   open,
   title,

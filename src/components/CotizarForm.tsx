@@ -98,8 +98,99 @@ interface CotizarFormProps {
   defaultServicio?: GastronomiaKey;
 }
 
+interface SubmittedLeadState {
+  dealId: number | null;
+  nombre: string;
+  tipoEvento: string;
+  fecha: string;
+  comuna: string;
+  invitados: string;
+  whatsappUrl: string;
+}
+
+function buildWhatsAppMessage(formData: FormState): {
+  tipoEventoFinal: string;
+  espacioFinal: string;
+  gastronomia: string[];
+  adicionales: string[];
+  whatsappUrl: string;
+} {
+  const nombre = formData.nombre.trim();
+  const telefono = formData.telefono.trim();
+  const comuna = formData.comuna.trim();
+  const invitados = formData.invitados.trim();
+  const tipoEventoFinal =
+    formData.tipoEvento === "Otro" && formData.otroTipoEvento.trim()
+      ? `Otro (${formData.otroTipoEvento.trim()})`
+      : formData.tipoEvento;
+  const espacioFinal =
+    formData.espacioTrabajo === "Otro" && formData.otroEspacioTrabajo.trim()
+      ? `Otro (${formData.otroEspacioTrabajo.trim()})`
+      : formData.espacioTrabajo;
+
+  const gastronomia = (Object.keys(formData.gastronomia) as GastronomiaKey[])
+    .filter((key) => formData.gastronomia[key])
+    .map((key) => gastronomiaLabels[key]);
+  const adicionales = (Object.keys(formData.adicionales) as AdicionalKey[])
+    .filter((key) => formData.adicionales[key])
+    .map((key) => adicionalLabels[key]);
+
+  const blocks: string[] = [
+    "¡Hola equipo de *Fuego de Patio*! 🔥",
+    "Me gustaría solicitar una cotización para mi evento. Les comparto los detalles:",
+    "",
+    "👤 *Datos de contacto*",
+    `• Nombre: ${nombre}`,
+    `• Teléfono: ${telefono}`,
+    "",
+    "📅 *Detalles del evento*",
+    `• Tipo de evento: ${tipoEventoFinal}`,
+    `• Fecha: ${formatFechaEs(formData.fecha)}`,
+    `• Comuna: ${comuna}`,
+    `• Espacio donde se trabajará: ${espacioFinal}`,
+    `• Invitados estimados: ${invitados} personas`,
+  ];
+
+  if (gastronomia.length > 0) {
+    blocks.push(
+      "",
+      "🍖 *Propuesta gastronómica de interés*",
+      ...gastronomia.map((item) => `• ${item}`)
+    );
+  }
+
+  if (adicionales.length > 0) {
+    blocks.push(
+      "",
+      "✨ *Servicios adicionales de interés*",
+      ...adicionales.map((item) => `• ${item}`)
+    );
+  }
+
+  blocks.push(
+    "",
+    "Quedo atento/a a su disponibilidad y propuesta. ¡Muchas gracias!"
+  );
+
+  const message = blocks.join("\n");
+  return {
+    tipoEventoFinal,
+    espacioFinal,
+    gastronomia,
+    adicionales,
+    whatsappUrl: `https://api.whatsapp.com/send?phone=56965252532&text=${encodeURIComponent(message)}`,
+  };
+}
+
 export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
-  const [submittedNotice, setSubmittedNotice] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<{
+    message: string;
+    whatsappUrl: string;
+  } | null>(null);
+  const [submittedLead, setSubmittedLead] = useState<SubmittedLeadState | null>(
+    null
+  );
   const [formData, setFormData] = useState<FormState>(() => {
     if (!defaultServicio) return initialState;
 
@@ -167,58 +258,35 @@ export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
     }));
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleReset = () => {
+    setSubmittedLead(null);
+    setSubmitError(null);
+    setFormData(
+      defaultServicio
+        ? {
+            ...initialState,
+            gastronomia: { ...initialState.gastronomia, [defaultServicio]: true },
+          }
+        : initialState
+    );
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
 
     const nombre = formData.nombre.trim();
     const telefono = formData.telefono.trim();
     const comuna = formData.comuna.trim();
     const invitados = formData.invitados.trim();
-    const tipoEventoFinal =
-      formData.tipoEvento === "Otro" && formData.otroTipoEvento.trim()
-        ? `Otro (${formData.otroTipoEvento.trim()})`
-        : formData.tipoEvento;
-    const espacioFinal =
-      formData.espacioTrabajo === "Otro" && formData.otroEspacioTrabajo.trim()
-        ? `Otro (${formData.otroEspacioTrabajo.trim()})`
-        : formData.espacioTrabajo;
+    const { tipoEventoFinal, gastronomia, adicionales, whatsappUrl } =
+      buildWhatsAppMessage(formData);
 
-    const gastronomia = (Object.keys(formData.gastronomia) as GastronomiaKey[])
-      .filter((key) => formData.gastronomia[key])
-      .map((key) => gastronomiaLabels[key]);
-    const adicionales = (Object.keys(formData.adicionales) as AdicionalKey[])
-      .filter((key) => formData.adicionales[key])
-      .map((key) => adicionalLabels[key]);
+    setSubmitting(true);
+    setSubmitError(null);
 
-    const blocks: string[] = [
-      "¡Hola equipo de *Fuego de Patio*! 🔥",
-      "Me gustaría solicitar una cotización para mi evento. Les comparto los detalles:",
-      "",
-      "👤 *Datos de contacto*",
-      `• Nombre: ${nombre}`,
-      `• Teléfono: ${telefono}`,
-      "",
-      "📅 *Detalles del evento*",
-      `• Tipo de evento: ${tipoEventoFinal}`,
-      `• Fecha: ${formatFechaEs(formData.fecha)}`,
-      `• Comuna: ${comuna}`,
-      `• Espacio donde se trabajará: ${espacioFinal}`,
-      `• Invitados estimados: ${invitados} personas`,
-    ];
-
-    if (gastronomia.length > 0) {
-      blocks.push("", "🍖 *Propuesta gastronómica de interés*", ...gastronomia.map((item) => `• ${item}`));
-    }
-
-    if (adicionales.length > 0) {
-      blocks.push("", "✨ *Servicios adicionales de interés*", ...adicionales.map((item) => `• ${item}`));
-    }
-
-    blocks.push("", "Quedo atento/a a su disponibilidad y propuesta. ¡Muchas gracias!");
-
-    const message = blocks.join("\n");
     try {
-      void fetch("/api/leads/public", {
+      const res = await fetch("/api/leads/public", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -234,23 +302,155 @@ export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
           gastronomia,
           adicionales,
         }),
-        keepalive: true,
-      }).catch(() => {
-        // Non-blocking fallback: WhatsApp flow always continues
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        dealId?: number;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        setSubmitError({
+          message:
+            data.error ||
+            "No pudimos registrar tu solicitud en este momento. Puedes enviárnosla directamente por WhatsApp.",
+          whatsappUrl,
+        });
+        return;
+      }
+
+      setSubmittedLead({
+        dealId: typeof data.dealId === "number" ? data.dealId : null,
+        nombre,
+        tipoEvento: tipoEventoFinal || "Evento",
+        fecha: formatFechaEs(formData.fecha),
+        comuna: comuna || "Por confirmar",
+        invitados: invitados || "50",
+        whatsappUrl,
       });
     } catch {
-      // Ignore network construction issues
+      setSubmitError({
+        message:
+          "Hubo un problema de conexión al enviar tu solicitud. Puedes enviárnosla directamente por WhatsApp para no perder tu consulta.",
+        whatsappUrl,
+      });
+    } finally {
+      setSubmitting(false);
     }
-    setSubmittedNotice(true);
-    window.open(
-      `https://api.whatsapp.com/send?phone=56965252532&text=${encodeURIComponent(message)}`,
-      "_blank",
-      "noopener,noreferrer"
-    );
   };
 
   const controlClass =
     "min-h-11 w-full rounded-xl border border-brand-cream/20 bg-brand-cream/5 px-3.5 py-2 text-base text-brand-cream outline-none transition-colors placeholder:text-brand-cream/40 focus:border-brand-gold sm:text-sm";
+
+  if (submittedLead) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="quote-form mx-auto w-full max-w-3xl space-y-6 rounded-[1.75rem] border border-brand-gold/35 bg-brand-charcoal p-6 text-brand-cream shadow-xl sm:p-8"
+      >
+        <div className="space-y-2.5 text-center sm:text-left">
+          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-1 text-xs font-bold text-emerald-300">
+            <span aria-hidden="true">✓</span>
+            <span>
+              Solicitud registrada
+              {submittedLead.dealId ? ` · #FDP-${submittedLead.dealId}` : ""}
+            </span>
+          </div>
+
+          <h3 className="font-display text-2xl font-bold text-brand-cream sm:text-3xl">
+            ¡Recibimos tu solicitud!
+          </h3>
+          <p className="max-w-2xl text-sm leading-relaxed text-brand-cream/80">
+            Tu consulta ya quedó guardada en nuestro sistema. Nuestro equipo
+            revisará tu fecha y requerimientos para contactarte{" "}
+            <strong className="text-brand-gold">
+              a la brevedad o al siguiente día hábil
+            </strong>
+            .
+          </p>
+        </div>
+
+        <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-brand-cream/10 bg-black/20 p-4 text-xs sm:grid-cols-3">
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-brand-gold/85">
+              Nombre
+            </dt>
+            <dd className="mt-0.5 font-semibold text-brand-cream">
+              {submittedLead.nombre}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-brand-gold/85">
+              Evento
+            </dt>
+            <dd className="mt-0.5 font-semibold text-brand-cream">
+              {submittedLead.tipoEvento}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-brand-gold/85">
+              Fecha
+            </dt>
+            <dd className="mt-0.5 font-semibold text-brand-cream">
+              {submittedLead.fecha}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-brand-gold/85">
+              Comuna
+            </dt>
+            <dd className="mt-0.5 font-semibold text-brand-cream">
+              {submittedLead.comuna}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-brand-gold/85">
+              Invitados
+            </dt>
+            <dd className="mt-0.5 font-semibold text-brand-cream">
+              {submittedLead.invitados} personas
+            </dd>
+          </div>
+        </dl>
+
+        <div className="space-y-3 rounded-2xl border border-emerald-400/30 bg-emerald-950/35 p-5">
+          <div className="space-y-1">
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-300">
+              Paso 2 · Opcional
+            </p>
+            <p className="text-sm font-semibold text-brand-cream">
+              ¿Quieres consultar más rápido o adelantar detalles ahora mismo?
+            </p>
+            <p className="text-xs text-brand-cream/70">
+              Tu solicitud ya está registrada, pero si prefieres puedes abrir
+              WhatsApp con el resumen listo para enviarlo al equipo.
+            </p>
+          </div>
+
+          <a
+            href={submittedLead.whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-emerald-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-500 sm:w-auto"
+          >
+            Ir a WhatsApp con mi solicitud (Opcional)
+          </a>
+        </div>
+
+        <div className="flex justify-center sm:justify-start">
+          <button
+            type="button"
+            onClick={handleReset}
+            className="text-xs font-semibold text-brand-cream/70 underline decoration-brand-gold/60 underline-offset-4 transition hover:text-brand-gold"
+          >
+            Enviar otra consulta
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <form
@@ -480,30 +680,43 @@ export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
         </div>
       </details>
 
-      <div className="flex flex-col gap-3 sm:flex-row">
-        <Button type="submit" variant="primary" className="flex-1">
-          Cotizar mi evento
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          href="https://wa.me/56965252532"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex-1 border-brand-cream text-brand-cream hover:bg-brand-cream/10"
+      {submitError && (
+        <div
+          role="alert"
+          className="space-y-3 rounded-2xl border border-amber-400/50 bg-amber-950/40 p-4 text-xs text-amber-100"
         >
-          Hablar por WhatsApp
-        </Button>
-      </div>
-
-      {submittedNotice && (
-        <p
-          role="status"
-          className="rounded-xl border border-brand-gold/40 bg-brand-gold/10 px-4 py-2.5 text-center text-xs font-semibold text-brand-gold"
-        >
-          ¡Listo! Registramos tu solicitud y abrimos WhatsApp.
-        </p>
+          <p className="font-semibold">{submitError.message}</p>
+          <a
+            href={submitError.whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-10 items-center justify-center rounded-full bg-emerald-600 px-5 text-xs font-bold text-white transition hover:bg-emerald-500"
+          >
+            Enviar por WhatsApp ahora
+          </a>
+        </div>
       )}
+
+      <div className="space-y-3">
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={submitting}
+          className="w-full disabled:cursor-not-allowed disabled:opacity-70"
+        >
+          {submitting
+            ? "Enviando solicitud..."
+            : "Enviar solicitud de cotización"}
+        </Button>
+        <p className="text-center text-xs leading-relaxed text-brand-cream/70">
+          Al enviar tu solicitud, nuestro equipo la recibirá de inmediato en
+          nuestra plataforma y te contactaremos{" "}
+          <strong className="text-brand-gold">
+            a la brevedad o al siguiente día hábil
+          </strong>
+          . Luego podrás ir opcionalmente a WhatsApp si deseas respuesta rápida.
+        </p>
+      </div>
     </form>
   );
 }

@@ -2,14 +2,15 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   DEAL_STAGES,
+  buildDirectWhatsAppUrl,
   formatClp,
   formatRelativeDateTimeEs,
   formatShortDateEs,
-  buildDirectWhatsAppUrl,
 } from "@/lib/crm/constants";
-import { ActivityBadge, StageBadge } from "./CrmBadges";
+import { ActivityBadge, DemoBadge, ModalShell, StageBadge } from "./CrmBadges";
 import {
   IconCalculator,
   IconCheckCircle,
@@ -17,36 +18,37 @@ import {
   IconFlame,
   IconPlus,
   IconRefresh,
+  IconTrash,
   IconWhatsApp,
 } from "./CrmIcons";
 import DealFormModal from "./DealFormModal";
-import type { CrmClientRow, DashboardData } from "./types";
+import type { DashboardData } from "./types";
 
-export default function DashboardView() {
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [clients, setClients] = useState<CrmClientRow[]>([]);
-  const [loading, setLoading] = useState(true);
+export default function DashboardView({
+  initialData,
+}: {
+  initialData?: DashboardData | null;
+}) {
+  const router = useRouter();
+  const [data, setData] = useState<DashboardData | null>(initialData ?? null);
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState("");
   const [newDealOpen, setNewDealOpen] = useState(false);
+  const [demoConfirmOpen, setDemoConfirmOpen] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoToast, setDemoToast] = useState("");
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [dashRes, cliRes] = await Promise.all([
-        fetch("/api/crm/dashboard", { cache: "no-store" }),
-        fetch("/api/crm/clients", { cache: "no-store" }),
-      ]);
+      const dashRes = await fetch("/api/crm/dashboard", { cache: "no-store" });
       if (!dashRes.ok) {
         setError("No se pudo cargar el resumen comercial.");
         return;
       }
       const dashJson = (await dashRes.json()) as DashboardData;
       setData(dashJson);
-      if (cliRes.ok) {
-        const cliJson = (await cliRes.json()) as { clients: CrmClientRow[] };
-        setClients(cliJson.clients || []);
-      }
     } catch {
       setError("Error de red al cargar el dashboard.");
     } finally {
@@ -55,9 +57,10 @@ export default function DashboardView() {
   }, []);
 
   useEffect(() => {
+    if (initialData) return;
     const t = window.setTimeout(() => void loadDashboard(), 0);
     return () => window.clearTimeout(t);
-  }, [loadDashboard]);
+  }, [initialData, loadDashboard]);
 
   const handleCompleteTask = async (taskId: number) => {
     try {
@@ -68,9 +71,26 @@ export default function DashboardView() {
       });
       if (res.ok) {
         await loadDashboard();
+        router.refresh();
       }
     } catch {
       // ignore transient errors
+    }
+  };
+
+  const handleClearDemo = async () => {
+    setDemoBusy(true);
+    try {
+      const res = await fetch("/api/crm/demo", { method: "DELETE" });
+      if (res.ok) {
+        setDemoConfirmOpen(false);
+        setDemoToast("Datos de prueba eliminados. Los registros reales se mantienen intactos.");
+        window.setTimeout(() => setDemoToast(""), 4500);
+        await loadDashboard();
+        router.refresh();
+      }
+    } finally {
+      setDemoBusy(false);
     }
   };
 
@@ -127,10 +147,11 @@ export default function DashboardView() {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={loadDashboard}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-brand-charcoal/15 bg-white px-3.5 text-xs font-bold text-brand-charcoal transition hover:bg-brand-cream/60"
+            onClick={() => void loadDashboard()}
+            disabled={loading}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-brand-charcoal/15 bg-white px-3.5 text-xs font-bold text-brand-charcoal transition hover:bg-brand-cream/60 disabled:opacity-60"
           >
-            <IconRefresh className="size-3.5" />
+            <IconRefresh className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
             <span>Actualizar</span>
           </button>
           <Link
@@ -151,13 +172,57 @@ export default function DashboardView() {
         </div>
       </div>
 
+      {demoToast && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-900"
+        >
+          {demoToast}
+        </div>
+      )}
+
+      {/* Demo / Learning Mode Banner */}
+      {data.hasDemoData && (
+        <div className="flex flex-col gap-3 rounded-2xl border border-amber-300/80 bg-amber-50/90 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <DemoBadge />
+              <span className="text-sm font-bold text-amber-950">
+                Modo aprendizaje activo (1 evento de ejemplo)
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-amber-900/80">
+              Este registro demuestra todos los campos del CRM, cotizador, cuotas 30/30/40 y actividades. Cuando ya domines la intranet, puedes eliminarlo sin afectar solicitudes reales.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {data.demoDealId && (
+              <Link
+                href={`/crm/eventos/${data.demoDealId}`}
+                className="inline-flex min-h-9 items-center rounded-xl border border-amber-400/70 bg-white px-3.5 text-xs font-bold text-amber-950 transition hover:bg-amber-100/70"
+              >
+                Explorar ejemplo →
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => setDemoConfirmOpen(true)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-amber-900 px-3.5 text-xs font-bold text-amber-50 transition hover:bg-amber-950"
+            >
+              <IconTrash className="size-3.5" />
+              <span>Eliminar datos de prueba</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* KPI Strip */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-brand-gold/30 bg-brand-charcoal p-5 text-brand-cream shadow-md">
           <p className="text-[11px] font-bold uppercase tracking-wider text-brand-gold">
             Pipeline Activo
           </p>
-          <p className="crm-tabular mt-2 text-2xl font-extrabold text-white sm:text-[28px]">
+          <p className="crm-tabular mt-2 text-2xl font-extrabold tracking-tight text-white sm:text-[28px]">
             {formatClp(data.kpis.activePipelineClp)}
           </p>
           <p className="mt-1.5 text-xs text-brand-cream/70">
@@ -169,7 +234,7 @@ export default function DashboardView() {
           <p className="text-[11px] font-bold uppercase tracking-wider text-brand-charcoal/60">
             Eventos Reservados
           </p>
-          <p className="crm-tabular mt-2 text-2xl font-extrabold text-brand-charcoal sm:text-[28px]">
+          <p className="crm-tabular mt-2 text-2xl font-extrabold tracking-tight text-brand-charcoal sm:text-[28px]">
             {data.kpis.confirmedDealsCount}
           </p>
           <p className="mt-1.5 text-xs text-brand-charcoal/65">
@@ -184,7 +249,7 @@ export default function DashboardView() {
           <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800/80">
             Recaudado vs Por Cobrar
           </p>
-          <p className="crm-tabular mt-2 text-2xl font-extrabold text-emerald-800 sm:text-[28px]">
+          <p className="crm-tabular mt-2 text-2xl font-extrabold tracking-tight text-emerald-800 sm:text-[28px]">
             {formatClp(data.kpis.collectedClp)}
           </p>
           <p className="mt-1.5 text-xs text-brand-charcoal/65">
@@ -204,7 +269,7 @@ export default function DashboardView() {
           <p className="text-[11px] font-bold uppercase tracking-wider text-brand-charcoal/60">
             Cotizaciones & Clientes
           </p>
-          <p className="crm-tabular mt-2 text-2xl font-extrabold text-brand-charcoal sm:text-[28px]">
+          <p className="crm-tabular mt-2 text-2xl font-extrabold tracking-tight text-brand-charcoal sm:text-[28px]">
             {data.kpis.totalQuotes}
           </p>
           <p className="mt-1.5 text-xs text-brand-charcoal/65">
@@ -236,17 +301,24 @@ export default function DashboardView() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
           {DEAL_STAGES.map((stage) => {
             const agg = data.stageCounts.find((s) => s.stage === stage.id);
             const count = agg?.count ?? 0;
             const total = agg?.totalValueClp ?? 0;
-            const pct = Math.max(count > 0 ? 18 : 6, Math.round((count / maxStageCount) * 100));
+            const pct =
+              count > 0
+                ? Math.max(20, Math.round((count / maxStageCount) * 100))
+                : 0;
             return (
               <Link
                 key={stage.id}
                 href={`/crm/pipeline?stage=${stage.id}`}
-                className="group flex flex-col rounded-xl border border-brand-charcoal/10 bg-brand-cream/25 p-2.5 transition hover:border-brand-gold hover:bg-brand-cream/60"
+                className={`group flex flex-col rounded-xl border p-2.5 transition hover:border-brand-gold hover:bg-brand-cream/60 ${
+                  count > 0
+                    ? "border-brand-charcoal/15 bg-brand-cream/40 shadow-xs"
+                    : "border-brand-charcoal/8 bg-stone-50/60 opacity-65 hover:opacity-100"
+                }`}
               >
                 <div className="flex items-center justify-between gap-1">
                   <span
@@ -261,10 +333,12 @@ export default function DashboardView() {
                   {stage.shortLabel}
                 </span>
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-brand-charcoal/10">
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{ width: `${pct}%`, backgroundColor: stage.dotColor }}
-                  />
+                  {pct > 0 && (
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{ width: `${pct}%`, backgroundColor: stage.dotColor }}
+                    />
+                  )}
                 </div>
                 <span className="crm-tabular mt-1.5 truncate text-[10px] font-semibold text-brand-charcoal/60">
                   {total > 0 ? formatClp(total) : "$0"}
@@ -292,9 +366,29 @@ export default function DashboardView() {
           </div>
 
           {data.upcomingEvents.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-brand-charcoal/15 p-6 text-center text-xs text-brand-charcoal/60">
-              No hay eventos activos registrados todavía.
-            </p>
+            <div className="rounded-xl border border-dashed border-brand-charcoal/15 bg-brand-cream/15 p-8 text-center">
+              <p className="text-sm font-bold text-brand-charcoal">
+                Tu intranet está limpia y lista para operar
+              </p>
+              <p className="mt-1 text-xs text-brand-charcoal/65">
+                Cuando lleguen consultas desde la web o crees un nuevo lead, aparecerán aquí.
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewDealOpen(true)}
+                  className="rounded-xl bg-brand-gold px-4 py-2 text-xs font-bold text-brand-charcoal"
+                >
+                  + Crear primer evento
+                </button>
+                <Link
+                  href="/crm/configuracion"
+                  className="rounded-xl border border-brand-charcoal/15 bg-white px-4 py-2 text-xs font-bold text-brand-charcoal"
+                >
+                  Cargar ejemplo desde Configuración
+                </Link>
+              </div>
+            </div>
           ) : (
             <div className="space-y-3">
               {data.upcomingEvents.map((ev) => {
@@ -313,12 +407,15 @@ export default function DashboardView() {
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <Link
-                          href={`/crm/eventos/${ev.id}`}
-                          className="text-sm font-bold text-brand-charcoal hover:text-brand-ochre hover:underline"
-                        >
-                          {ev.title}
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            href={`/crm/eventos/${ev.id}`}
+                            className="text-sm font-bold text-brand-charcoal hover:text-brand-ochre hover:underline"
+                          >
+                            {ev.title}
+                          </Link>
+                          {ev.isDemo && <DemoBadge />}
+                        </div>
                         <p className="mt-0.5 text-xs text-brand-charcoal/70">
                           {ev.clientName} · {ev.comuna || "Comuna por definir"}
                           {ev.venueName ? ` (${ev.venueName})` : ""}
@@ -437,6 +534,7 @@ export default function DashboardView() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <ActivityBadge type={task.type} />
+                        {task.isDemo && <DemoBadge />}
                         {task.dueAt && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-brand-charcoal/60">
                             <IconClock className="size-3" />
@@ -483,12 +581,15 @@ export default function DashboardView() {
                 {data.recentLeads.map((lead) => (
                   <li key={lead.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
                     <div className="min-w-0">
-                      <Link
-                        href={`/crm/eventos/${lead.id}`}
-                        className="block truncate text-xs font-bold text-brand-charcoal hover:text-brand-ochre hover:underline"
-                      >
-                        {lead.title}
-                      </Link>
+                      <div className="flex items-center gap-1.5">
+                        <Link
+                          href={`/crm/eventos/${lead.id}`}
+                          className="truncate text-xs font-bold text-brand-charcoal hover:text-brand-ochre hover:underline"
+                        >
+                          {lead.title}
+                        </Link>
+                        {lead.isDemo && <DemoBadge />}
+                      </div>
                       <p className="mt-0.5 truncate text-[11px] text-brand-charcoal/65">
                         {lead.pax} PAX · {lead.comuna || "Por confirmar"} ·{" "}
                         {formatShortDateEs(lead.eventDate)}
@@ -527,11 +628,47 @@ export default function DashboardView() {
       {newDealOpen && (
         <DealFormModal
           open={newDealOpen}
-          clients={clients}
           onClose={() => setNewDealOpen(false)}
-          onSaved={() => void loadDashboard()}
+          onSaved={() => {
+            void loadDashboard();
+            router.refresh();
+          }}
         />
       )}
+
+      <ModalShell
+        open={demoConfirmOpen}
+        title="¿Eliminar datos de prueba?"
+        subtitle="Esta acción solo borra registros marcados con etiqueta DEMO"
+        onClose={() => !demoBusy && setDemoConfirmOpen(false)}
+        maxWidth="max-w-md"
+      >
+        <p className="text-sm text-brand-charcoal/80">
+          Se eliminará el cliente, evento, cotización, cuotas y actividades de ejemplo.{" "}
+          <strong>Cualquier lead real o evento creado por tu equipo permanecerá intacto.</strong>
+        </p>
+        <p className="mt-2 text-xs text-brand-charcoal/60">
+          Podrás volver a cargar el ejemplo más tarde desde Configuración si lo necesitas.
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={demoBusy}
+            onClick={() => setDemoConfirmOpen(false)}
+            className="min-h-10 rounded-xl border border-brand-charcoal/20 px-4 text-xs font-bold"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={demoBusy}
+            onClick={() => void handleClearDemo()}
+            className="min-h-10 rounded-xl bg-amber-900 px-5 text-xs font-bold text-amber-50 hover:bg-amber-950 disabled:opacity-60"
+          >
+            {demoBusy ? "Eliminando..." : "Sí, eliminar ejemplo"}
+          </button>
+        </div>
+      </ModalShell>
     </div>
   );
 }

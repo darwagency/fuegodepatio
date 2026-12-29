@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   DEAL_STAGES,
   EVENT_TYPE_OPTIONS,
@@ -12,7 +12,7 @@ import {
   getDealEventTypeLabel,
   type DealStage,
 } from "@/lib/crm/constants";
-import { PriorityBadge, StageBadge } from "./CrmBadges";
+import { DemoBadge, PriorityBadge, StageBadge } from "./CrmBadges";
 import {
   IconCalculator,
   IconFlame,
@@ -21,15 +21,19 @@ import {
   IconWhatsApp,
 } from "./CrmIcons";
 import DealFormModal from "./DealFormModal";
-import type { CrmClientRow, CrmDealRow } from "./types";
+import type { CrmDealRow } from "./types";
 
-export default function PipelineView() {
+export default function PipelineView({
+  initialDeals,
+}: {
+  initialDeals?: CrmDealRow[];
+}) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialStage = (searchParams.get("stage") || "todos") as DealStage | "todos";
 
-  const [deals, setDeals] = useState<CrmDealRow[]>([]);
-  const [clients, setClients] = useState<CrmClientRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [deals, setDeals] = useState<CrmDealRow[]>(initialDeals ?? []);
+  const [loading, setLoading] = useState(!initialDeals);
   const [search, setSearch] = useState("");
   const [eventTypeFilter, setEventTypeFilter] = useState("todos");
   const [stageFilter, setStageFilter] = useState<string>(initialStage);
@@ -42,17 +46,10 @@ export default function PipelineView() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [dealsRes, cliRes] = await Promise.all([
-        fetch("/api/crm/deals", { cache: "no-store" }),
-        fetch("/api/crm/clients", { cache: "no-store" }),
-      ]);
+      const dealsRes = await fetch("/api/crm/deals", { cache: "no-store" });
       if (dealsRes.ok) {
         const j = await dealsRes.json();
         setDeals(j.deals || []);
-      }
-      if (cliRes.ok) {
-        const j = await cliRes.json();
-        setClients(j.clients || []);
       }
     } finally {
       setLoading(false);
@@ -60,9 +57,10 @@ export default function PipelineView() {
   }, []);
 
   useEffect(() => {
+    if (initialDeals !== undefined) return;
     const t = window.setTimeout(() => void loadData(), 0);
     return () => window.clearTimeout(t);
-  }, [loadData]);
+  }, [initialDeals, loadData]);
 
   const filteredDeals = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -97,6 +95,8 @@ export default function PipelineView() {
     });
     if (!res.ok) {
       void loadData();
+    } else {
+      router.refresh();
     }
   };
 
@@ -260,12 +260,15 @@ export default function PipelineView() {
                         className="rounded-xl border border-brand-charcoal/10 bg-white p-3.5 shadow-xs transition hover:border-brand-gold"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <Link
-                            href={`/crm/eventos/${deal.id}`}
-                            className="text-xs font-bold leading-snug text-brand-charcoal hover:text-brand-ochre hover:underline"
-                          >
-                            {deal.title}
-                          </Link>
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                            <Link
+                              href={`/crm/eventos/${deal.id}`}
+                              className="text-xs font-bold leading-snug text-brand-charcoal hover:text-brand-ochre hover:underline"
+                            >
+                              {deal.title}
+                            </Link>
+                            {deal.isDemo && <DemoBadge />}
+                          </div>
                           <PriorityBadge priority={deal.priority} />
                         </div>
 
@@ -384,12 +387,15 @@ export default function PipelineView() {
                   filteredDeals.map((d) => (
                     <tr key={d.id} className="hover:bg-brand-cream/20">
                       <td className="px-4 py-3">
-                        <Link
-                          href={`/crm/eventos/${d.id}`}
-                          className="font-bold text-brand-charcoal hover:text-brand-ochre hover:underline"
-                        >
-                          {d.title}
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Link
+                            href={`/crm/eventos/${d.id}`}
+                            className="font-bold text-brand-charcoal hover:text-brand-ochre hover:underline"
+                          >
+                            {d.title}
+                          </Link>
+                          {d.isDemo && <DemoBadge />}
+                        </div>
                         <p className="text-[11px] text-brand-charcoal/65">
                           {d.clientName} · {d.comuna || "Sin comuna"}
                         </p>
@@ -432,12 +438,14 @@ export default function PipelineView() {
       {newDealModal.open && (
         <DealFormModal
           open={newDealModal.open}
-          clients={clients}
           defaultStage={newDealModal.defaultStage}
           onClose={() =>
             setNewDealModal({ open: false, defaultStage: "nuevo_lead" })
           }
-          onSaved={() => void loadData()}
+          onSaved={() => {
+            void loadData();
+            router.refresh();
+          }}
         />
       )}
     </div>

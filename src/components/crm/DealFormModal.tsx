@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   CLIENT_TYPES,
   DEAL_STAGES,
@@ -54,12 +54,47 @@ export default function DealFormModal({
   onSaved,
 }: DealFormModalProps) {
   const isEdit = Boolean(initial?.id);
+  const [loadedClients, setLoadedClients] = useState<
+    Pick<CrmClientRow, "id" | "name" | "company" | "phone">[]
+  >(clients);
+  const [loadingClients, setLoadingClients] = useState(false);
+
   const [clientMode, setClientMode] = useState<"existing" | "new">(
     isEdit || defaultClientId || clients.length > 0 ? "existing" : "new"
   );
   const [clientId, setClientId] = useState<string>(
     String(initial?.clientId ?? defaultClientId ?? clients[0]?.id ?? "")
   );
+
+  useEffect(() => {
+    if (!open || isEdit || defaultClientId || clients.length > 0) return;
+    let active = true;
+    const t = window.setTimeout(async () => {
+      setLoadingClients(true);
+      try {
+        const res = await fetch("/api/crm/clients", { cache: "no-store" });
+        if (res.ok && active) {
+          const json = (await res.json()) as {
+            clients?: Pick<CrmClientRow, "id" | "name" | "company" | "phone">[];
+          };
+          const list = json.clients || [];
+          setLoadedClients(list);
+          if (list.length > 0) {
+            setClientMode("existing");
+            setClientId((prev) => prev || String(list[0].id));
+          }
+        }
+      } finally {
+        if (active) setLoadingClients(false);
+      }
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(t);
+    };
+  }, [clients.length, defaultClientId, isEdit, open]);
+
+  const effectiveClients = clients.length > 0 ? clients : loadedClients;
 
   // Inline new client fields
   const [newClientName, setNewClientName] = useState("");
@@ -224,7 +259,7 @@ export default function DealFormModal({
                 <button
                   type="button"
                   onClick={() => setClientMode("existing")}
-                  disabled={clients.length === 0}
+                  disabled={effectiveClients.length === 0 && !loadingClients}
                   className={`rounded-lg px-3 py-1.5 transition disabled:opacity-40 ${
                     clientMode === "existing"
                       ? "bg-brand-charcoal text-brand-cream"
@@ -254,8 +289,10 @@ export default function DealFormModal({
                 required
                 className={inputClass}
               >
-                <option value="">Selecciona un cliente...</option>
-                {clients.map((c) => (
+                <option value="">
+                  {loadingClients ? "Cargando clientes..." : "Selecciona un cliente..."}
+                </option>
+                {effectiveClients.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                     {c.company ? ` · ${c.company}` : ""}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -18,7 +18,12 @@ import {
   IconWallet,
   IconX,
 } from "./CrmIcons";
-import type { UserRole } from "@/lib/crm/constants";
+import {
+  DEFAULT_ENABLED_MODULES,
+  type CrmModuleKey,
+  type EnabledModules,
+  type UserRole,
+} from "@/lib/crm/constants";
 
 export interface SessionUserSummary {
   id: number;
@@ -28,24 +33,28 @@ export interface SessionUserSummary {
   role: UserRole;
 }
 
-const NAV_ITEMS = [
-  { href: "/crm", label: "Resumen", icon: IconDashboard, exact: true },
-  { href: "/crm/pipeline", label: "Pipeline", icon: IconKanban },
-  { href: "/crm/calendario", label: "Calendario", icon: IconCalendar },
-  { href: "/crm/clientes", label: "Clientes", icon: IconUsers },
-  { href: "/crm/cotizador", label: "Cotizador", icon: IconCalculator },
-  { href: "/crm/cotizaciones", label: "Cotizaciones", icon: IconFileText },
-  { href: "/crm/pagos", label: "Pagos", icon: IconWallet },
-  { href: "/crm/configuracion", label: "Configuración", icon: IconSettings },
+interface NavItem {
+  href: string;
+  label: string;
+  mobileLabel?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  exact?: boolean;
+  moduleKey?: CrmModuleKey;
+  group: "Operación" | "Comercial" | "Sistema";
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { href: "/crm", label: "Resumen", icon: IconDashboard, exact: true, group: "Operación" },
+  { href: "/crm/pipeline", label: "Pipeline", icon: IconKanban, moduleKey: "pipeline", group: "Operación" },
+  { href: "/crm/calendario", label: "Calendario", mobileLabel: "Agenda", icon: IconCalendar, moduleKey: "calendario", group: "Operación" },
+  { href: "/crm/clientes", label: "Clientes", icon: IconUsers, moduleKey: "clientes", group: "Comercial" },
+  { href: "/crm/cotizador", label: "Cotizador", mobileLabel: "Cotizar", icon: IconCalculator, moduleKey: "cotizador", group: "Comercial" },
+  { href: "/crm/cotizaciones", label: "Cotizaciones", icon: IconFileText, moduleKey: "cotizaciones", group: "Comercial" },
+  { href: "/crm/pagos", label: "Pagos", icon: IconWallet, moduleKey: "pagos", group: "Comercial" },
+  { href: "/crm/configuracion", label: "Configuración", icon: IconSettings, group: "Sistema" },
 ];
 
-const MOBILE_BOTTOM_ITEMS = [
-  { href: "/crm", label: "Resumen", icon: IconDashboard, exact: true },
-  { href: "/crm/pipeline", label: "Pipeline", icon: IconKanban },
-  { href: "/crm/cotizador", label: "Cotizar", icon: IconCalculator },
-  { href: "/crm/calendario", label: "Agenda", icon: IconCalendar },
-  { href: "/crm/clientes", label: "Clientes", icon: IconUsers },
-];
+const NAV_GROUPS: Array<NavItem["group"]> = ["Operación", "Comercial", "Sistema"];
 
 function isRouteActive(pathname: string, href: string, exact?: boolean): boolean {
   if (exact) return pathname === href;
@@ -57,9 +66,13 @@ function isRouteActive(pathname: string, href: string, exact?: boolean): boolean
 
 export default function CrmShell({
   user,
+  enabledModules = DEFAULT_ENABLED_MODULES,
+  newLeadsCount = 0,
   children,
 }: {
   user: SessionUserSummary;
+  enabledModules?: EnabledModules;
+  newLeadsCount?: number;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -68,6 +81,31 @@ export default function CrmShell({
   const [loggingOut, setLoggingOut] = useState(false);
 
   const isCotizadorRoute = pathname.startsWith("/crm/cotizador");
+
+  const visibleNavItems = useMemo(
+    () =>
+      NAV_ITEMS.filter(
+        (item) => !item.moduleKey || enabledModules[item.moduleKey] !== false
+      ),
+    [enabledModules]
+  );
+
+  const mobileBottomItems = useMemo(() => {
+    const preferred = [
+      "/crm",
+      "/crm/pipeline",
+      "/crm/cotizador",
+      "/crm/calendario",
+      "/crm/clientes",
+      "/crm/cotizaciones",
+      "/crm/pagos",
+      "/crm/configuracion",
+    ];
+    return preferred
+      .map((href) => visibleNavItems.find((i) => i.href === href))
+      .filter((i): i is NavItem => Boolean(i))
+      .slice(0, 5);
+  }, [visibleNavItems]);
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -78,6 +116,55 @@ export default function CrmShell({
       router.refresh();
     }
   };
+
+  const renderGroupedLinks = (onNavigate?: () => void) =>
+    NAV_GROUPS.map((group) => {
+      const items = visibleNavItems.filter((i) => i.group === group);
+      if (items.length === 0) return null;
+      return (
+        <div key={group} className="space-y-1">
+          <p className="px-3.5 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.18em] text-brand-cream/40">
+            {group}
+          </p>
+          {items.map((item) => {
+            const Icon = item.icon;
+            const active = isRouteActive(pathname, item.href, item.exact);
+            const showLeadBadge = item.href === "/crm/pipeline" && newLeadsCount > 0;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={onNavigate}
+                className={`flex min-h-10 items-center gap-3 rounded-xl px-3.5 text-sm font-semibold transition ${
+                  active
+                    ? "bg-brand-gold text-brand-charcoal shadow-sm"
+                    : "text-brand-cream/75 hover:bg-white/8 hover:text-brand-cream"
+                }`}
+              >
+                <Icon
+                  className={`size-4.5 shrink-0 ${
+                    active ? "text-brand-charcoal" : "text-brand-gold"
+                  }`}
+                />
+                <span className="flex-1 truncate">{item.label}</span>
+                {showLeadBadge && (
+                  <span
+                    title={`${newLeadsCount} lead(s) nuevo(s)`}
+                    className={`crm-tabular inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                      active
+                        ? "bg-brand-charcoal text-brand-gold"
+                        : "bg-brand-gold text-brand-charcoal"
+                    }`}
+                  >
+                    {newLeadsCount}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
+        </div>
+      );
+    });
 
   return (
     <div className="crm-app flex min-h-[100svh] bg-brand-cream text-brand-charcoal">
@@ -103,30 +190,9 @@ export default function CrmShell({
 
         <nav
           aria-label="Navegación CRM"
-          className="flex-1 space-y-1 overflow-y-auto px-3 py-4"
+          className="flex-1 space-y-3 overflow-y-auto px-3 py-3"
         >
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = isRouteActive(pathname, item.href, item.exact);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex min-h-11 items-center gap-3 rounded-xl px-3.5 text-sm font-semibold transition ${
-                  active
-                    ? "bg-brand-gold text-brand-charcoal shadow-sm"
-                    : "text-brand-cream/75 hover:bg-white/8 hover:text-brand-cream"
-                }`}
-              >
-                <Icon
-                  className={`size-4.5 shrink-0 ${
-                    active ? "text-brand-charcoal" : "text-brand-gold"
-                  }`}
-                />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
+          {renderGroupedLinks()}
         </nav>
 
         <div className="space-y-3 border-t border-brand-cream/10 p-4">
@@ -196,7 +262,6 @@ export default function CrmShell({
           </header>
         )}
 
-        {/* Mobile Floating Drawer Trigger on Cotizador? Add compact pill link back to CRM menu via Cotizador sync bar instead */}
         <main
           className={
             isCotizadorRoute
@@ -212,21 +277,32 @@ export default function CrmShell({
       {!isCotizadorRoute && (
         <nav
           aria-label="Acceso rápido móvil"
-          className="crm-safe-bottom fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-brand-gold/25 bg-brand-charcoal text-brand-cream shadow-[0_-6px_24px_rgba(45,32,23,0.22)] lg:hidden"
+          style={{
+            gridTemplateColumns: `repeat(${Math.max(1, mobileBottomItems.length)}, minmax(0, 1fr))`,
+          }}
+          className="crm-safe-bottom fixed inset-x-0 bottom-0 z-30 grid border-t border-brand-gold/25 bg-brand-charcoal text-brand-cream shadow-[0_-6px_24px_rgba(45,32,23,0.22)] lg:hidden"
         >
-          {MOBILE_BOTTOM_ITEMS.map((item) => {
+          {mobileBottomItems.map((item) => {
             const Icon = item.icon;
             const active = isRouteActive(pathname, item.href, item.exact);
+            const showLeadBadge = item.href === "/crm/pipeline" && newLeadsCount > 0;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-bold transition ${
+                className={`relative flex flex-col items-center justify-center gap-1 py-2 text-[10px] font-bold transition ${
                   active ? "text-brand-gold" : "text-brand-cream/70"
                 }`}
               >
-                <Icon className="size-4.5" />
-                <span className="truncate">{item.label}</span>
+                <span className="relative">
+                  <Icon className="size-4.5" />
+                  {showLeadBadge && (
+                    <span className="absolute -right-2 -top-1.5 inline-flex min-w-3.5 items-center justify-center rounded-full bg-brand-gold px-1 text-[8px] font-extrabold leading-tight text-brand-charcoal">
+                      {newLeadsCount}
+                    </span>
+                  )}
+                </span>
+                <span className="truncate">{item.mobileLabel ?? item.label}</span>
               </Link>
             );
           })}
@@ -269,30 +345,8 @@ export default function CrmShell({
               </button>
             </div>
 
-            <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = isRouteActive(pathname, item.href, item.exact);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`flex min-h-11 items-center gap-3 rounded-xl px-3.5 text-sm font-semibold transition ${
-                      active
-                        ? "bg-brand-gold text-brand-charcoal"
-                        : "text-brand-cream/80 hover:bg-white/8"
-                    }`}
-                  >
-                    <Icon
-                      className={`size-4.5 ${
-                        active ? "text-brand-charcoal" : "text-brand-gold"
-                      }`}
-                    />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
+            <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+              {renderGroupedLinks(() => setMobileMenuOpen(false))}
             </nav>
 
             <div className="space-y-2.5 border-t border-brand-cream/10 p-4">

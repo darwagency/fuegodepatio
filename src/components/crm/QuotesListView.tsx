@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { calculateQuote } from "@/lib/cotizador/calculator";
@@ -12,7 +12,7 @@ import {
   formatShortDateEs,
   type CrmQuoteStatus,
 } from "@/lib/crm/constants";
-import { QuoteStatusBadge } from "./CrmBadges";
+import { DemoBadge, QuoteStatusBadge } from "./CrmBadges";
 import {
   IconCalculator,
   IconCopy,
@@ -22,14 +22,19 @@ import {
 } from "./CrmIcons";
 import type { CrmQuoteRow } from "./types";
 
-export default function QuotesListView() {
+export default function QuotesListView({
+  initialQuotes,
+}: {
+  initialQuotes?: CrmQuoteRow[];
+}) {
   const router = useRouter();
-  const [quotes, setQuotes] = useState<CrmQuoteRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [quotes, setQuotes] = useState<CrmQuoteRow[]>(initialQuotes ?? []);
+  const [loading, setLoading] = useState(!initialQuotes);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("todos");
   const [busyId, setBusyId] = useState<number | null>(null);
   const [toast, setToast] = useState("");
+  const skipInitialFetchRef = useRef(Boolean(initialQuotes));
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -55,6 +60,10 @@ export default function QuotesListView() {
   }, [search, statusFilter]);
 
   useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
     const t = window.setTimeout(() => void loadQuotes(), 180);
     return () => window.clearTimeout(t);
   }, [loadQuotes]);
@@ -216,12 +225,15 @@ export default function QuotesListView() {
                 quotes.map((q) => (
                   <tr key={q.id} className="hover:bg-brand-cream/20">
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <span className="font-extrabold text-brand-charcoal">
-                        {q.quoteNumber}
-                      </span>
-                      <span className="ml-1.5 rounded bg-brand-charcoal/8 px-1.5 py-0.5 text-[10px] font-bold text-brand-charcoal/65">
-                        v{q.version}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-extrabold text-brand-charcoal">
+                          {q.quoteNumber}
+                        </span>
+                        <span className="rounded bg-brand-charcoal/8 px-1.5 py-0.5 text-[10px] font-bold text-brand-charcoal/65">
+                          v{q.version}
+                        </span>
+                        {q.isDemo && <DemoBadge />}
+                      </div>
                       <p className="text-[10px] text-brand-charcoal/55">
                         {formatShortDateEs(q.eventDate)}
                       </p>

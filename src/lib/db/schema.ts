@@ -42,6 +42,12 @@ export const crmSessions = pgTable(
   ]
 );
 
+export const crmSettings = pgTable("crm_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").$type<Record<string, unknown>>().notNull().default({}),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const clients = pgTable(
   "clients",
   {
@@ -55,6 +61,7 @@ export const clients = pgTable(
     clientType: text("client_type").notNull().default("particular"), // 'novios' | 'empresa' | 'particular' | 'productora'
     source: text("source").notNull().default("web"), // 'web' | 'whatsapp' | 'instagram' | 'matrimonios_cl' | 'referido' | 'otro'
     notes: text("notes").notNull().default(""),
+    isDemo: boolean("is_demo").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -90,6 +97,7 @@ export const deals = pgTable(
     nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
     lostReason: text("lost_reason").notNull().default(""),
     notes: text("notes").notNull().default(""),
+    isDemo: boolean("is_demo").notNull().default(false),
     createdByUserId: bigint("created_by_user_id", { mode: "number" }).references(
       () => crmUsers.id,
       { onDelete: "set null" }
@@ -134,6 +142,7 @@ export const quotes = pgTable(
     documentJson: jsonb("document_json").$type<QuoteDocumentV1>().notNull(),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     approvedAt: timestamp("approved_at", { withTimezone: true }),
+    isDemo: boolean("is_demo").notNull().default(false),
     createdByUserId: bigint("created_by_user_id", { mode: "number" }).references(
       () => crmUsers.id,
       { onDelete: "set null" }
@@ -168,6 +177,7 @@ export const payments = pgTable(
     paymentMethod: text("payment_method").notNull().default("transferencia"), // 'transferencia' | 'efectivo' | 'tarjeta' | 'cheque' | 'otro'
     reference: text("reference").notNull().default(""),
     notes: text("notes").notNull().default(""),
+    isDemo: boolean("is_demo").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -196,6 +206,7 @@ export const activities = pgTable(
     body: text("body").notNull().default(""),
     dueAt: timestamp("due_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
+    isDemo: boolean("is_demo").notNull().default(false),
     createdByUserId: bigint("created_by_user_id", { mode: "number" }).references(
       () => crmUsers.id,
       { onDelete: "set null" }

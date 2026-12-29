@@ -394,3 +394,82 @@ export function isValidId(raw: string): number | null {
   if (!Number.isInteger(n) || n <= 0) return null;
   return n;
 }
+
+export type CrmModuleKey =
+  | "pipeline"
+  | "calendario"
+  | "clientes"
+  | "cotizador"
+  | "cotizaciones"
+  | "pagos";
+
+export type EnabledModules = Record<CrmModuleKey, boolean>;
+
+export const DEFAULT_ENABLED_MODULES: EnabledModules = {
+  pipeline: true,
+  calendario: true,
+  clientes: true,
+  cotizador: true,
+  cotizaciones: true,
+  pagos: true,
+};
+
+export const CRM_MODULE_DEFINITIONS: Array<{
+  key: CrmModuleKey;
+  label: string;
+  description: string;
+  group: "operacion" | "comercial";
+}> = [
+  {
+    key: "pipeline",
+    label: "Pipeline",
+    description: "Tablero Kanban y tabla de eventos por etapa comercial.",
+    group: "operacion",
+  },
+  {
+    key: "calendario",
+    label: "Calendario",
+    description: "Agenda mensual con alertas de fechas ocupadas y logística.",
+    group: "operacion",
+  },
+  {
+    key: "clientes",
+    label: "Clientes",
+    description: "Directorio de novios, empresas y particulares con historial.",
+    group: "comercial",
+  },
+  {
+    key: "cotizador",
+    label: "Cotizador",
+    description: "Constructor dinámico con vista previa PDF en tiempo real.",
+    group: "comercial",
+  },
+  {
+    key: "cotizaciones",
+    label: "Cotizaciones",
+    description: "Archivo histórico de propuestas, versiones y descargas PDF.",
+    group: "comercial",
+  },
+  {
+    key: "pagos",
+    label: "Pagos",
+    description: "Control de cuotas 30/30/40, abonos recibidos y vencidos.",
+    group: "comercial",
+  },
+];
+
+export function normalizeEnabledModules(raw: unknown): EnabledModules {
+  const src =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  return {
+    pipeline: src.pipeline !== false,
+    calendario: src.calendario !== false,
+    clientes: src.clientes !== false,
+    cotizador: src.cotizador !== false,
+    cotizaciones: src.cotizaciones !== false,
+    pagos: src.pagos !== false,
+  };
+}
+

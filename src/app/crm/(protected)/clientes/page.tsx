@@ -1,5 +1,9 @@
+import { getClientsList } from "@/lib/crm/queries";
 import ClientsView from "@/components/crm/ClientsView";
 
-export default function CrmClientsPage() {
-  return <ClientsView />;
+export const dynamic = "force-dynamic";
+
+export default async function CrmClientsPage() {
+  const initialClients = await getClientsList();
+  return <ClientsView initialClients={initialClients} />;
 }

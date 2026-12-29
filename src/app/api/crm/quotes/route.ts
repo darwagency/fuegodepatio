@@ -10,6 +10,7 @@ import { getSql } from "@/lib/db";
 import { requireApiSession } from "@/lib/crm/auth";
 import { normalizeClPhone } from "@/lib/crm/constants";
 import { mapQuoteRow } from "@/lib/crm/mappers";
+import { getQuotesList } from "@/lib/crm/queries";
 
 const saveQuoteSchema = z.object({
   document: z.record(z.string(), z.unknown()),
@@ -79,53 +80,17 @@ export async function GET(request: NextRequest) {
     const search = (sp.get("search") || "").trim();
     const includeDoc = sp.get("includeDoc") === "true";
 
-    const conditions: string[] = [];
-    const params: unknown[] = [];
-
-    if (status && status !== "todos") {
-      params.push(status);
-      conditions.push(`q.status = $${params.length}`);
-    }
-    if (dealIdParam && Number.isInteger(Number(dealIdParam))) {
-      params.push(Number(dealIdParam));
-      conditions.push(`q.deal_id = $${params.length}`);
-    }
-    if (search) {
-      params.push(`%${search}%`);
-      const idx = params.length;
-      conditions.push(
-        `(q.quote_number ILIKE $${idx} OR q.client_name ILIKE $${idx} OR q.event_title ILIKE $${idx} OR q.location ILIKE $${idx})`
-      );
-    }
-
-    const whereSql =
-      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-
-    const sql = getSql();
-    const rows = await sql.query(
-      `
-        SELECT
-          q.id, q.quote_number, q.version, q.client_id, q.deal_id, q.status, q.format,
-          q.event_title, q.client_name, q.event_date, q.pax, q.location,
-          q.neto_clp, q.iva_clp, q.total_clp, q.price_per_pax_clp, q.include_iva,
-          q.meat_total_kg, q.total_bocados, q.total_staff,
-          q.sent_at, q.approved_at, q.created_at, q.updated_at,
-          ${includeDoc ? "q.document_json," : ""}
-          d.title AS deal_title,
-          d.stage AS deal_stage
-        FROM quotes q
-        LEFT JOIN deals d ON d.id = q.deal_id
-        ${whereSql}
-        ORDER BY q.updated_at DESC, q.id DESC
-      `,
-      params
-    );
-
-    return NextResponse.json({
-      quotes: rows.map((r) =>
-        mapQuoteRow(r as Record<string, unknown>, includeDoc)
-      ),
+    const quotes = await getQuotesList({
+      status,
+      dealId:
+        dealIdParam && Number.isInteger(Number(dealIdParam))
+          ? Number(dealIdParam)
+          : undefined,
+      search,
+      includeDoc,
     });
+
+    return NextResponse.json({ quotes });
   } catch (err) {
     console.error("List quotes error:", err);
     return NextResponse.json(
@@ -215,6 +180,7 @@ export async function POST(request: NextRequest) {
           const hit = await sql`
             SELECT id FROM clients
             WHERE regexp_replace(phone, '[^0-9]', '', 'g') = ${normPhone}
+              AND is_demo = false
             ORDER BY id DESC LIMIT 1
           `;
           if (hit.length > 0) clientId = Number(hit[0].id);

@@ -1,39 +1,56 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { USER_ROLES, formatRelativeDateTimeEs, type UserRole } from "@/lib/crm/constants";
-import { ModalShell } from "./CrmBadges";
-import { IconDatabase, IconPlus, IconRefresh } from "./CrmIcons";
+import { useRouter } from "next/navigation";
+import {
+  CRM_MODULE_DEFINITIONS,
+  DEFAULT_ENABLED_MODULES,
+  USER_ROLES,
+  formatRelativeDateTimeEs,
+  type CrmModuleKey,
+  type EnabledModules,
+  type UserRole,
+} from "@/lib/crm/constants";
+import { DemoBadge, ModalShell } from "./CrmBadges";
+import { IconDatabase, IconPlus, IconRefresh, IconTrash } from "./CrmIcons";
 import type { SessionUserSummary } from "./CrmShell";
-import type { CrmUser } from "./types";
+import type { CrmUser, HealthSnapshot } from "./types";
 
-interface HealthPayload {
-  ok: boolean;
-  provider?: string;
-  database?: string;
-  pgVersion?: string;
-  serverTime?: string;
-  latencyMs?: number;
-  counts?: {
-    clients: number;
-    deals: number;
-    quotes: number;
-    payments: number;
-    activities: number;
-    users: number;
-  };
-  error?: string;
-}
-
-export default function SettingsView({ user }: { user: SessionUserSummary }) {
-  const [health, setHealth] = useState<HealthPayload | null>(null);
-  const [users, setUsers] = useState<CrmUser[]>([]);
-  const [loadingHealth, setLoadingHealth] = useState(true);
+export default function SettingsView({
+  user,
+  initialHealth,
+  initialUsers,
+  initialModules,
+}: {
+  user: SessionUserSummary;
+  initialHealth?: HealthSnapshot | null;
+  initialUsers?: CrmUser[];
+  initialModules?: EnabledModules;
+}) {
+  const router = useRouter();
+  const [health, setHealth] = useState<HealthSnapshot | null>(
+    initialHealth ?? null
+  );
+  const [users, setUsers] = useState<CrmUser[]>(initialUsers ?? []);
+  const [modules, setModules] = useState<EnabledModules>(
+    initialModules ?? DEFAULT_ENABLED_MODULES
+  );
+  const [loadingHealth, setLoadingHealth] = useState(!initialHealth);
+  const [savingModule, setSavingModule] = useState<CrmModuleKey | null>(null);
+  const [moduleMsg, setModuleMsg] = useState<{ ok: boolean; msg: string } | null>(
+    null
+  );
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoMsg, setDemoMsg] = useState<{ ok: boolean; msg: string } | null>(
+    null
+  );
 
   // Change password state
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [pwStatus, setPwStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [pwStatus, setPwStatus] = useState<{ ok: boolean; msg: string } | null>(
+    null
+  );
   const [pwBusy, setPwBusy] = useState(false);
 
   // Create user modal
@@ -49,14 +66,19 @@ export default function SettingsView({ user }: { user: SessionUserSummary }) {
   const loadAll = useCallback(async () => {
     setLoadingHealth(true);
     try {
-      const [hRes, uRes] = await Promise.all([
+      const [hRes, uRes, sRes] = await Promise.all([
         fetch("/api/crm/health", { cache: "no-store" }),
         fetch("/api/crm/users", { cache: "no-store" }),
+        fetch("/api/crm/settings", { cache: "no-store" }),
       ]);
       setHealth(await hRes.json());
       if (uRes.ok) {
         const j = await uRes.json();
         setUsers(j.users || []);
+      }
+      if (sRes.ok) {
+        const sj = await sRes.json();
+        if (sj.enabledModules) setModules(sj.enabledModules);
       }
     } finally {
       setLoadingHealth(false);
@@ -64,9 +86,88 @@ export default function SettingsView({ user }: { user: SessionUserSummary }) {
   }, []);
 
   useEffect(() => {
+    if (initialHealth && initialUsers && initialModules) return;
     const t = window.setTimeout(() => void loadAll(), 0);
     return () => window.clearTimeout(t);
-  }, [loadAll]);
+  }, [initialHealth, initialModules, initialUsers, loadAll]);
+
+  const handleToggleModule = async (key: CrmModuleKey) => {
+    if (user.role !== "admin" || savingModule) return;
+    const next: EnabledModules = { ...modules, [key]: !modules[key] };
+    setModules(next);
+    setSavingModule(key);
+    setModuleMsg(null);
+    try {
+      const res = await fetch("/api/crm/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabledModules: next }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setModules(modules);
+        setModuleMsg({
+          ok: false,
+          msg: json.error || "No se pudo guardar el módulo.",
+        });
+        return;
+      }
+      setModules(json.enabledModules);
+      setModuleMsg({
+        ok: true,
+        msg: "Menú actualizado correctamente.",
+      });
+      router.refresh();
+    } catch {
+      setModules(modules);
+      setModuleMsg({ ok: false, msg: "Error de red al guardar módulos." });
+    } finally {
+      setSavingModule(null);
+    }
+  };
+
+  const handleSeedDemo = async () => {
+    setDemoBusy(true);
+    setDemoMsg(null);
+    try {
+      const res = await fetch("/api/crm/demo", { method: "POST" });
+      if (!res.ok) {
+        setDemoMsg({ ok: false, msg: "No se pudo cargar el ejemplo de prueba." });
+        return;
+      }
+      setDemoMsg({
+        ok: true,
+        msg: "Evento de ejemplo cargado con todos los campos del CRM y cotizador.",
+      });
+      await loadAll();
+      router.refresh();
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const handleClearDemo = async () => {
+    setDemoBusy(true);
+    setDemoMsg(null);
+    try {
+      const res = await fetch("/api/crm/demo", { method: "DELETE" });
+      if (!res.ok) {
+        setDemoMsg({
+          ok: false,
+          msg: "No se pudieron eliminar los datos de prueba.",
+        });
+        return;
+      }
+      setDemoMsg({
+        ok: true,
+        msg: "Datos de prueba eliminados. Tus registros reales siguen intactos.",
+      });
+      await loadAll();
+      router.refresh();
+    } finally {
+      setDemoBusy(false);
+    }
+  };
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,7 +181,10 @@ export default function SettingsView({ user }: { user: SessionUserSummary }) {
       });
       const json = await res.json();
       if (!res.ok) {
-        setPwStatus({ ok: false, msg: json.error || "No se pudo cambiar la clave." });
+        setPwStatus({
+          ok: false,
+          msg: json.error || "No se pudo cambiar la clave.",
+        });
         return;
       }
       setCurrentPassword("");
@@ -132,6 +236,8 @@ export default function SettingsView({ user }: { user: SessionUserSummary }) {
     if (res.ok) await loadAll();
   };
 
+  const demoCount = health?.counts?.demoRecords ?? 0;
+
   const inputClass =
     "min-h-11 w-full rounded-xl border border-brand-charcoal/20 bg-white px-3.5 text-sm text-brand-charcoal focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30";
 
@@ -145,7 +251,7 @@ export default function SettingsView({ user }: { user: SessionUserSummary }) {
           Configuración
         </h1>
         <p className="mt-1 text-sm text-brand-charcoal/70">
-          Estado de la base de datos Neon Postgres, tu cuenta y gestión del equipo.
+          Estado de la base de datos Neon Postgres, módulos visibles, datos de prueba y equipo.
         </p>
       </div>
 
@@ -174,7 +280,7 @@ export default function SettingsView({ user }: { user: SessionUserSummary }) {
             onClick={() => void loadAll()}
             className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-brand-cream/20 bg-white/10 px-3 text-xs font-bold text-brand-cream hover:bg-white/15"
           >
-            <IconRefresh className="size-3.5" />
+            <IconRefresh className={`size-3.5 ${loadingHealth ? "animate-spin" : ""}`} />
             <span>Probar conexión</span>
           </button>
         </div>
@@ -207,6 +313,136 @@ export default function SettingsView({ user }: { user: SessionUserSummary }) {
           <p className="mt-3 text-[11px] text-brand-cream/55">
             Motor: {health.pgVersion}
           </p>
+        )}
+      </section>
+
+      {/* Gestión de Módulos */}
+      <section className="rounded-2xl border border-brand-charcoal/10 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="crm-heading font-bold text-brand-charcoal">
+              Gestión de Módulos de la Intranet
+            </h2>
+            <p className="mt-0.5 text-xs text-brand-charcoal/65">
+              Activa o desactiva secciones en el menú lateral y móvil para simplificar la operación. <strong>Resumen</strong> y <strong>Configuración</strong> permanecen siempre visibles.
+            </p>
+          </div>
+          {user.role !== "admin" && (
+            <span className="rounded-full bg-brand-cream px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-brand-charcoal/70">
+              Solo admin edita
+            </span>
+          )}
+        </div>
+
+        {moduleMsg && (
+          <div
+            role="status"
+            className={`mt-3 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+              moduleMsg.ok
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-red-200 bg-red-50 text-red-900"
+            }`}
+          >
+            {moduleMsg.msg}
+          </div>
+        )}
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {CRM_MODULE_DEFINITIONS.map((mod) => {
+            const enabled = modules[mod.key] !== false;
+            const disabled = user.role !== "admin" || savingModule === mod.key;
+            return (
+              <div
+                key={mod.key}
+                className={`flex items-start justify-between gap-3 rounded-xl border p-3.5 transition ${
+                  enabled
+                    ? "border-brand-charcoal/15 bg-brand-cream/25"
+                    : "border-brand-charcoal/8 bg-stone-50 opacity-75"
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-brand-charcoal">
+                    {mod.label}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-brand-charcoal/65">
+                    {mod.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  aria-label={`Alternar módulo ${mod.label}`}
+                  disabled={disabled}
+                  onClick={() => void handleToggleModule(mod.key)}
+                  className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    enabled ? "bg-emerald-600" : "bg-stone-300"
+                  }`}
+                >
+                  <span
+                    className={`inline-block size-4.5 rounded-full bg-white shadow transition-transform ${
+                      enabled ? "translate-x-5.5" : "translate-x-1"
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Datos de Prueba (Modo Aprendizaje) */}
+      <section className="rounded-2xl border border-amber-300/70 bg-amber-50/60 p-5 shadow-sm">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <DemoBadge />
+              <h2 className="crm-heading font-bold text-amber-950">
+                Datos de Prueba (Modo Aprendizaje)
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-amber-950/80">
+              {demoCount > 0
+                ? `Actualmente hay ${demoCount} registro(s) DEMO activos (1 evento completo con cotización, 3 cuotas y 4 actividades).`
+                : "La intranet no tiene registros DEMO cargados en este momento."}{" "}
+              Eliminar los datos de prueba <strong>nunca borra leads ni eventos reales.</strong>
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {demoCount > 0 ? (
+              <button
+                type="button"
+                disabled={demoBusy}
+                onClick={() => void handleClearDemo()}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-amber-900 px-4 text-xs font-bold text-amber-50 hover:bg-amber-950 disabled:opacity-60"
+              >
+                <IconTrash className="size-3.5" />
+                <span>{demoBusy ? "Eliminando..." : "Eliminar datos de prueba"}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={demoBusy}
+                onClick={() => void handleSeedDemo()}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-brand-charcoal px-4 text-xs font-bold text-brand-gold hover:bg-brand-charcoal/90 disabled:opacity-60"
+              >
+                <IconPlus className="size-3.5" />
+                <span>{demoBusy ? "Cargando..." : "Cargar ejemplo de prueba"}</span>
+              </button>
+            )}
+          </div>
+        </div>
+        {demoMsg && (
+          <div
+            role="status"
+            className={`mt-3 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+              demoMsg.ok
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-red-200 bg-red-50 text-red-900"
+            }`}
+          >
+            {demoMsg.msg}
+          </div>
         )}
       </section>
 

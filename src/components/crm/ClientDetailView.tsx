@@ -11,7 +11,7 @@ import {
   getClientTypeLabel,
   getLeadSourceLabel,
 } from "@/lib/crm/constants";
-import { ActivityBadge, QuoteStatusBadge, StageBadge } from "./CrmBadges";
+import { ActivityBadge, DemoBadge, QuoteStatusBadge, StageBadge } from "./CrmBadges";
 import {
   IconArrowLeft,
   IconEdit,
@@ -37,10 +37,18 @@ interface ClientDetailPayload {
   activities: CrmActivityRow[];
 }
 
-export default function ClientDetailView({ clientId }: { clientId: number }) {
+export default function ClientDetailView({
+  clientId,
+  initialData,
+}: {
+  clientId: number;
+  initialData?: ClientDetailPayload | null;
+}) {
   const router = useRouter();
-  const [data, setData] = useState<ClientDetailPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<ClientDetailPayload | null>(
+    initialData ?? null
+  );
+  const [loading, setLoading] = useState(!initialData);
   const [editOpen, setEditOpen] = useState(false);
   const [newDealOpen, setNewDealOpen] = useState(false);
 
@@ -62,9 +70,10 @@ export default function ClientDetailView({ clientId }: { clientId: number }) {
   }, [clientId]);
 
   useEffect(() => {
+    if (initialData) return;
     const t = window.setTimeout(() => void loadClient(), 0);
     return () => window.clearTimeout(t);
-  }, [loadClient]);
+  }, [initialData, loadClient]);
 
   const handleDelete = async () => {
     if (!window.confirm("¿Eliminar este cliente y todos sus eventos asociados?")) {
@@ -106,9 +115,12 @@ export default function ClientDetailView({ clientId }: { clientId: number }) {
             <IconArrowLeft className="size-3.5" />
             <span>Clientes</span>
           </Link>
-          <h1 className="crm-display mt-1.5 text-2xl font-bold text-brand-charcoal sm:text-3xl">
-            {client.name}
-          </h1>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+            <h1 className="crm-display text-2xl font-bold text-brand-charcoal sm:text-3xl">
+              {client.name}
+            </h1>
+            {client.isDemo && <DemoBadge />}
+          </div>
           <p className="mt-1 text-sm text-brand-charcoal/70">
             {getClientTypeLabel(client.clientType)} · Origen:{" "}
             {getLeadSourceLabel(client.source)}

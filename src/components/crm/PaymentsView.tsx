@@ -1,50 +1,64 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   PAYMENT_METHOD_MAP,
   formatClp,
   formatShortDateEs,
 } from "@/lib/crm/constants";
-import { PaymentStatusBadge } from "./CrmBadges";
+import { DemoBadge, PaymentStatusBadge } from "./CrmBadges";
 import { IconEdit, IconPlus } from "./CrmIcons";
 import PaymentFormModal from "./PaymentFormModal";
-import type { CrmDealRow, CrmPaymentRow } from "./types";
+import type { CrmPaymentRow } from "./types";
 
-export default function PaymentsView() {
-  const [payments, setPayments] = useState<CrmPaymentRow[]>([]);
-  const [deals, setDeals] = useState<CrmDealRow[]>([]);
-  const [summary, setSummary] = useState({
-    collectedClp: 0,
-    pendingClp: 0,
-    overdueClp: 0,
-  });
+interface PaymentsInitialData {
+  payments: CrmPaymentRow[];
+  summary: {
+    collectedClp: number;
+    pendingClp: number;
+    overdueClp: number;
+  };
+}
+
+export default function PaymentsView({
+  initialData,
+}: {
+  initialData?: PaymentsInitialData;
+}) {
+  const [payments, setPayments] = useState<CrmPaymentRow[]>(
+    initialData?.payments ?? []
+  );
+  const [summary, setSummary] = useState(
+    initialData?.summary ?? {
+      collectedClp: 0,
+      pendingClp: 0,
+      overdueClp: 0,
+    }
+  );
   const [statusFilter, setStatusFilter] = useState("todos");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialData);
   const [modal, setModal] = useState<{
     open: boolean;
     initial?: CrmPaymentRow | null;
     markPaid?: boolean;
   }>({ open: false });
 
+  const loadedStatusRef = useRef<string | null>(initialData ? "todos" : null);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [payRes, dealsRes] = await Promise.all([
-        fetch(`/api/crm/payments?status=${statusFilter}`, { cache: "no-store" }),
-        fetch("/api/crm/deals", { cache: "no-store" }),
-      ]);
+      const payRes = await fetch(`/api/crm/payments?status=${statusFilter}`, {
+        cache: "no-store",
+      });
       if (payRes.ok) {
         const j = await payRes.json();
         setPayments(j.payments || []);
         setSummary(
           j.summary || { collectedClp: 0, pendingClp: 0, overdueClp: 0 }
         );
-      }
-      if (dealsRes.ok) {
-        const j = await dealsRes.json();
-        setDeals(j.deals || []);
+        loadedStatusRef.current = statusFilter;
       }
     } finally {
       setLoading(false);
@@ -52,9 +66,10 @@ export default function PaymentsView() {
   }, [statusFilter]);
 
   useEffect(() => {
+    if (loadedStatusRef.current === statusFilter) return;
     const t = window.setTimeout(() => void loadData(), 0);
     return () => window.clearTimeout(t);
-  }, [loadData]);
+  }, [loadData, statusFilter]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
@@ -163,7 +178,10 @@ export default function PaymentsView() {
                 payments.map((p) => (
                   <tr key={p.id} className="hover:bg-brand-cream/20">
                     <td className="px-4 py-3">
-                      <p className="font-bold text-brand-charcoal">{p.label}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-bold text-brand-charcoal">{p.label}</p>
+                        {p.isDemo && <DemoBadge />}
+                      </div>
                       <p className="text-[11px] text-brand-charcoal/60">
                         {PAYMENT_METHOD_MAP.get(p.paymentMethod) || p.paymentMethod}
                         {p.reference ? ` · Ref: ${p.reference}` : ""}
@@ -226,11 +244,6 @@ export default function PaymentsView() {
           open={modal.open}
           initial={modal.initial}
           defaultMarkPaid={modal.markPaid}
-          dealOptions={deals.map((d) => ({
-            id: d.id,
-            title: d.title,
-            clientName: d.clientName,
-          }))}
           onClose={() => setModal({ open: false })}
           onSaved={() => void loadData()}
         />

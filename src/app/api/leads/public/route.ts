@@ -74,6 +74,7 @@ export async function POST(request: NextRequest) {
         SELECT id
         FROM clients
         WHERE regexp_replace(phone, '[^0-9]', '', 'g') = ${normPhone}
+          AND is_demo = false
         ORDER BY id DESC
         LIMIT 1
       `;

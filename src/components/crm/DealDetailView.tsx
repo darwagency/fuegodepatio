@@ -20,6 +20,7 @@ import {
 } from "@/lib/crm/constants";
 import {
   ActivityBadge,
+  DemoBadge,
   PaymentStatusBadge,
   PriorityBadge,
   QuoteStatusBadge,
@@ -59,10 +60,18 @@ interface DealDetailPayload {
   activities: CrmActivityRow[];
 }
 
-export default function DealDetailView({ dealId }: { dealId: number }) {
+export default function DealDetailView({
+  dealId,
+  initialData,
+}: {
+  dealId: number;
+  initialData?: DealDetailPayload | null;
+}) {
   const router = useRouter();
-  const [data, setData] = useState<DealDetailPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<DealDetailPayload | null>(
+    initialData ?? null
+  );
+  const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<string>("");
 
@@ -106,9 +115,10 @@ export default function DealDetailView({ dealId }: { dealId: number }) {
   }, [dealId]);
 
   useEffect(() => {
+    if (initialData) return;
     const t = window.setTimeout(() => void loadDetail(), 0);
     return () => window.clearTimeout(t);
-  }, [loadDetail]);
+  }, [initialData, loadDetail]);
 
   const handleStageClick = async (stage: DealStage) => {
     if (!data || data.deal.stage === stage) return;
@@ -261,6 +271,7 @@ export default function DealDetailView({ dealId }: { dealId: number }) {
             </h1>
             <StageBadge stage={deal.stage} />
             <PriorityBadge priority={deal.priority} />
+            {deal.isDemo && <DemoBadge />}
           </div>
           <p className="mt-1 text-sm text-brand-charcoal/70">
             {getDealEventTypeLabel(deal.eventType, deal.eventTypeCustom)} ·{" "}
