@@ -1,7 +1,11 @@
 "use client";
 
 import React from "react";
-import { FORMAT_CATALOG } from "@/lib/cotizador/catalog";
+import {
+  createBlankQuote,
+  FORMAT_CATALOG,
+  QUICK_CUSTOM_FIELD_PRESETS,
+} from "@/lib/cotizador/catalog";
 import { formatClp } from "@/lib/cotizador/schema";
 import type {
   EventType,
@@ -11,13 +15,23 @@ import type {
   QuoteStatus,
   SalesChannel,
 } from "@/lib/cotizador/types";
-import { IconMinus, IconPlus, IconSparkles } from "./Icons";
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconListPlus,
+  IconMinus,
+  IconPlus,
+  IconSparkles,
+  IconTrash,
+} from "./Icons";
 
 interface EventoTabProps {
   doc: QuoteDocumentV1;
   breakdown: QuoteBreakdown;
   onChange: (updater: (prev: QuoteDocumentV1) => QuoteDocumentV1) => void;
   onOpenPresets: () => void;
+  onStartBlank: (blank: QuoteDocumentV1) => void;
+  onJumpToCustom: () => void;
 }
 
 const PAX_QUICK_VALUES = [30, 40, 60, 70, 100, 120, 150];
@@ -36,11 +50,26 @@ const STATUS_OPTIONS: Array<{ id: QuoteStatus; label: string }> = [
   { id: "aprobada", label: "Aprobada" },
 ];
 
+function moveField<T>(list: T[], index: number, delta: -1 | 1): T[] {
+  const next = index + delta;
+  if (next < 0 || next >= list.length) return list;
+  const copy = [...list];
+  const [item] = copy.splice(index, 1);
+  copy.splice(next, 0, item);
+  return copy;
+}
+
+function makeFieldId(): string {
+  return `cf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+}
+
 export default function EventoTab({
   doc,
   breakdown,
   onChange,
   onOpenPresets,
+  onStartBlank,
+  onJumpToCustom,
 }: EventoTabProps) {
   const updatePax = (nextPax: number) => {
     const safe = Math.max(1, Math.min(5000, Math.round(nextPax || 1)));
@@ -57,8 +86,16 @@ export default function EventoTab({
       format: formatId,
       menu: {
         ...prev.menu,
-        tableware: def?.defaultTableware ?? prev.menu.tableware,
-        mesonCampestre: formatId === "piqueo_parrilla" ? true : formatId === "coctel_malon" ? false : prev.menu.mesonCampestre,
+        tableware:
+          formatId === "libre"
+            ? prev.menu.tableware
+            : def?.defaultTableware ?? prev.menu.tableware,
+        mesonCampestre:
+          formatId === "piqueo_parrilla"
+            ? true
+            : formatId === "coctel_malon"
+            ? false
+            : prev.menu.mesonCampestre,
         cocktail:
           formatId === "coctel_malon"
             ? { ...prev.menu.cocktail, enabled: true, mode: "fixed_total" }
@@ -78,29 +115,55 @@ export default function EventoTab({
     }));
   };
 
+  const addCustomField = (label = "") => {
+    const id = makeFieldId();
+    onChange((prev) => ({
+      ...prev,
+      event: {
+        ...prev.event,
+        customFields: [
+          ...prev.event.customFields,
+          { id, label, value: "", showInPdf: true },
+        ],
+      },
+    }));
+  };
+
   return (
     <div className="space-y-5">
-      {/* Quick Presets Banner */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-brand-gold/40 bg-brand-charcoal p-4 text-brand-cream sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-[11px] font-bold uppercase tracking-widest text-brand-gold">
-            Plantilla activa
-          </p>
-          <p className="mt-0.5 text-sm font-semibold">
-            {doc.meta.templateName || "Cotización personalizada"}
-          </p>
-          <p className="text-xs text-brand-cream/70">
-            Parte de un caso real calibrado (Scarlet Pino, Daniela, Leo, Malón) o empieza en blanco.
-          </p>
+      {/* Start Mode Banner (Sin plantilla vs Plantilla) */}
+      <div className="rounded-2xl border border-brand-gold/40 bg-brand-charcoal p-4 text-brand-cream">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-brand-gold">
+              {doc.meta.templateName ? "Plantilla cargada" : "Modo libre · Sin plantilla"}
+            </p>
+            <p className="mt-0.5 text-sm font-semibold">
+              {doc.meta.templateName || "Cotización 100% personalizada desde cero"}
+            </p>
+            <p className="text-xs text-brand-cream/70">
+              Puedes empezar en blanco ($0) o cargar un caso de referencia en un toque.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => onStartBlank(createBlankQuote())}
+              className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-brand-cream/25 bg-white/10 px-3 text-xs font-bold text-brand-cream transition hover:bg-white/15 sm:flex-none"
+            >
+              <IconListPlus className="size-4 text-brand-gold" />
+              <span>Desde cero</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenPresets}
+              className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-gold px-3.5 text-xs font-bold text-brand-charcoal transition hover:brightness-95 sm:flex-none"
+            >
+              <IconSparkles className="size-4" />
+              <span>Cargar plantilla</span>
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={onOpenPresets}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-gold px-4 text-sm font-bold text-brand-charcoal transition hover:brightness-95 active:scale-[0.99]"
-        >
-          <IconSparkles className="size-4" />
-          <span>Cambiar plantilla</span>
-        </button>
       </div>
 
       {/* Format Selector */}
@@ -108,10 +171,10 @@ export default function EventoTab({
         <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="ctz-heading font-bold text-brand-charcoal">Formato Base</h2>
           <span className="rounded-full bg-brand-cream px-2.5 py-1 text-[11px] font-bold text-brand-charcoal/80">
-            Paso 1 de 4
+            4 modos disponibles
           </span>
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {FORMAT_CATALOG.map((fmt) => {
             const active = doc.format === fmt.id;
             const unitPrice = doc.pricing.basePricePerPax[fmt.id];
@@ -143,7 +206,9 @@ export default function EventoTab({
                   {fmt.description}
                 </p>
                 <p className="cotizador-tabular mt-3 text-xs font-extrabold text-brand-charcoal">
-                  {fmt.id === "coctel_malon"
+                  {fmt.id === "libre"
+                    ? "Desde $0 · Sin cobros forzados"
+                    : fmt.id === "coctel_malon"
                     ? `${formatClp(doc.pricing.bocadoUnitPrice)} / bocado`
                     : `${formatClp(unitPrice)} / PAX base`}
                 </p>
@@ -151,6 +216,21 @@ export default function EventoTab({
             );
           })}
         </div>
+
+        {doc.format === "libre" && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-gold/40 bg-brand-cream/55 px-3.5 py-2.5 text-xs">
+            <span className="font-semibold text-brand-charcoal">
+              Modo libre activo: arma partidas fijas, por PAX o % y bloques propios.
+            </span>
+            <button
+              type="button"
+              onClick={onJumpToCustom}
+              className="font-extrabold text-brand-charcoal underline underline-offset-4 hover:text-brand-ochre"
+            >
+              Ir a A medida →
+            </button>
+          </div>
+        )}
       </section>
 
       {/* PAX Stepper */}
@@ -161,7 +241,7 @@ export default function EventoTab({
               Cantidad de Invitados (PAX)
             </h2>
             <p className="mt-0.5 text-xs text-brand-charcoal/65">
-              Actualiza precios, kg de carne, bocados y personal automáticamente.
+              Recalcula partidas por PAX, kg de carne, bocados y personal en vivo.
             </p>
           </div>
           <div className="rounded-xl bg-brand-charcoal px-3 py-1.5 text-right text-brand-cream">
@@ -288,7 +368,7 @@ export default function EventoTab({
                   event: { ...prev.event, eventTitle: e.target.value },
                 }))
               }
-              placeholder="Ej: Matrimonio Almuerzo Criollo"
+              placeholder="Ej: Propuesta Especial Aniversario"
               className="min-h-11 w-full rounded-xl border border-brand-charcoal/20 px-3.5 text-sm focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30"
             />
           </div>
@@ -544,6 +624,168 @@ export default function EventoTab({
             className="w-full rounded-xl border border-brand-charcoal/20 px-3.5 py-2.5 text-sm focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30"
           />
         </div>
+      </section>
+
+      {/* Indexed Custom Fields */}
+      <section className="rounded-2xl border border-brand-charcoal/10 bg-white p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="ctz-heading font-bold text-brand-charcoal">
+              Campos Indexables Personalizados
+            </h2>
+            <p className="mt-0.5 text-xs text-brand-charcoal/65">
+              Agrega cualquier dato extra (RUT, menú infantil, alergias, planner, mapa) y elige si se muestra en el PDF.
+            </p>
+          </div>
+          <span className="rounded-full bg-brand-cream px-2.5 py-1 text-[11px] font-bold text-brand-charcoal">
+            {doc.event.customFields.length} campos
+          </span>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {QUICK_CUSTOM_FIELD_PRESETS.map((label) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => addCustomField(label)}
+              className="min-h-8 rounded-full border border-brand-charcoal/15 bg-brand-cream/35 px-3 text-[11px] font-semibold text-brand-charcoal transition hover:border-brand-gold hover:bg-brand-cream"
+            >
+              + {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => addCustomField("")}
+            className="min-h-8 rounded-full border border-brand-gold bg-brand-gold/25 px-3 text-[11px] font-bold text-brand-charcoal"
+          >
+            + Campo libre
+          </button>
+        </div>
+
+        {doc.event.customFields.length > 0 && (
+          <div className="mt-4 space-y-2.5">
+            {doc.event.customFields.map((field, idx) => (
+              <div
+                key={field.id}
+                className="rounded-xl border border-brand-charcoal/12 bg-brand-cream/25 p-3"
+              >
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1.4fr_auto]">
+                  <input
+                    type="text"
+                    value={field.label}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        event: {
+                          ...prev.event,
+                          customFields: prev.event.customFields.map((f) =>
+                            f.id === field.id ? { ...f, label: e.target.value } : f
+                          ),
+                        },
+                      }))
+                    }
+                    placeholder="Nombre del campo"
+                    aria-label="Nombre del campo personalizado"
+                    className="min-h-10 rounded-xl border border-brand-charcoal/20 bg-white px-3 text-xs font-bold"
+                  />
+                  <input
+                    type="text"
+                    value={field.value}
+                    onChange={(e) =>
+                      onChange((prev) => ({
+                        ...prev,
+                        event: {
+                          ...prev.event,
+                          customFields: prev.event.customFields.map((f) =>
+                            f.id === field.id ? { ...f, value: e.target.value } : f
+                          ),
+                        },
+                      }))
+                    }
+                    placeholder="Valor"
+                    aria-label="Valor del campo personalizado"
+                    className="min-h-10 rounded-xl border border-brand-charcoal/20 bg-white px-3 text-xs"
+                  />
+                  <div className="flex items-center justify-end gap-1">
+                    <label className="inline-flex min-h-9 cursor-pointer items-center gap-1 rounded-lg border border-brand-charcoal/15 bg-white px-2 text-[11px] font-bold">
+                      <input
+                        type="checkbox"
+                        checked={field.showInPdf}
+                        onChange={(e) =>
+                          onChange((prev) => ({
+                            ...prev,
+                            event: {
+                              ...prev.event,
+                              customFields: prev.event.customFields.map((f) =>
+                                f.id === field.id
+                                  ? { ...f, showInPdf: e.target.checked }
+                                  : f
+                              ),
+                            },
+                          }))
+                        }
+                        className="size-3.5 accent-brand-gold"
+                      />
+                      PDF
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          event: {
+                            ...prev.event,
+                            customFields: moveField(prev.event.customFields, idx, -1),
+                          },
+                        }))
+                      }
+                      disabled={idx === 0}
+                      aria-label="Subir campo"
+                      className="flex size-8 items-center justify-center rounded-lg border border-brand-charcoal/15 bg-white disabled:opacity-30"
+                    >
+                      <IconArrowUp className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          event: {
+                            ...prev.event,
+                            customFields: moveField(prev.event.customFields, idx, 1),
+                          },
+                        }))
+                      }
+                      disabled={idx === doc.event.customFields.length - 1}
+                      aria-label="Bajar campo"
+                      className="flex size-8 items-center justify-center rounded-lg border border-brand-charcoal/15 bg-white disabled:opacity-30"
+                    >
+                      <IconArrowDown className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange((prev) => ({
+                          ...prev,
+                          event: {
+                            ...prev.event,
+                            customFields: prev.event.customFields.filter(
+                              (f) => f.id !== field.id
+                            ),
+                          },
+                        }))
+                      }
+                      aria-label="Eliminar campo"
+                      className="flex size-8 items-center justify-center rounded-lg text-red-700 hover:bg-red-50"
+                    >
+                      <IconTrash className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

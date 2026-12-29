@@ -1,4 +1,8 @@
-export type QuoteFormat = "piqueo_parrilla" | "buffet_asador" | "coctel_malon";
+export type QuoteFormat =
+  | "libre"
+  | "piqueo_parrilla"
+  | "buffet_asador"
+  | "coctel_malon";
 
 export type EventType =
   | "matrimonio"
@@ -27,7 +31,42 @@ export type QuoteLineCategory =
   | "montaje"
   | "adicionales"
   | "venue"
-  | "logistica";
+  | "logistica"
+  | "otros";
+
+export type CustomItemBillingMode = "fixed" | "per_pax" | "percent";
+
+export type PdfDisplayMode =
+  | "detallado"
+  | "resumen_categoria"
+  | "paquete_cerrado";
+
+export interface CustomField {
+  id: string;
+  label: string;
+  value: string;
+  showInPdf: boolean;
+}
+
+export interface CustomSection {
+  id: string;
+  title: string;
+  content: string;
+  showInPdf: boolean;
+}
+
+export interface ScopeCustomization {
+  mode: "auto_plus_custom" | "custom_only";
+  customIncluded: string[];
+  customNotIncluded: string[];
+}
+
+export interface PdfOptions {
+  headerLabel: string;
+  pricingDisplay: PdfDisplayMode;
+  showUnitPrices: boolean;
+  showTerms: boolean;
+}
 
 export type ScaleTier = {
   minPax: number;
@@ -73,6 +112,7 @@ export interface QuoteEvent {
   channel: SalesChannel;
   season: string;
   notes: string;
+  customFields: CustomField[];
 }
 
 export interface QuoteCocktailConfig {
@@ -81,6 +121,7 @@ export interface QuoteCocktailConfig {
   bocadosPerPax: number;
   fixedTotalBocados: number;
   selectedItems: string[];
+  customItems: string[];
 }
 
 export interface QuoteDessertsConfig {
@@ -140,8 +181,13 @@ export interface QuoteCustomItem {
   id: string;
   name: string;
   detail?: string;
+  category: QuoteLineCategory;
+  billingMode: CustomItemBillingMode;
   qty: number;
+  unitLabel?: string;
+  /** CLP for fixed/per_pax; percentage (e.g. 10 = 10%) for percent */
   unitPrice: number;
+  enabled: boolean;
 }
 
 export interface QuoteVenueSelection {
@@ -166,6 +212,9 @@ export interface QuoteCommercialConfig {
   validityDays: number;
   paymentSchedule: [number, number, number];
   customTermsNotes: string;
+  disabledStandardTerms: number[];
+  customClauses: string[];
+  pdfOptions: PdfOptions;
 }
 
 export interface QuoteSnapshot {
@@ -178,7 +227,7 @@ export interface QuoteSnapshot {
 }
 
 export interface QuoteDocumentV1 {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.1.0";
   app: "fuego-de-patio-cotizador";
   updatedAt: string;
   meta: QuoteMeta;
@@ -189,6 +238,8 @@ export interface QuoteDocumentV1 {
   staffing: QuoteStaffing;
   extras: QuoteExtraSelection[];
   customItems: QuoteCustomItem[];
+  customSections: CustomSection[];
+  scope: ScopeCustomization;
   venue: QuoteVenueSelection;
   logistics: QuoteLogisticsConfig;
   commercial: QuoteCommercialConfig;

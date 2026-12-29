@@ -25,11 +25,18 @@ export function calculateScaleFactor(
   format: QuoteFormat,
   pricing: PricingConfig
 ): { factor: number; label: string } {
+  if (format === "libre") {
+    return { factor: 1, label: "Libre (sin escala automática)" };
+  }
   if (format === "coctel_malon") {
     return { factor: 1, label: "Tarifa unitaria por bocado" };
   }
 
-  if (pricing.scaleOverride !== null && Number.isFinite(pricing.scaleOverride) && pricing.scaleOverride > 0) {
+  if (
+    pricing.scaleOverride !== null &&
+    Number.isFinite(pricing.scaleOverride) &&
+    pricing.scaleOverride > 0
+  ) {
     return {
       factor: pricing.scaleOverride,
       label: `Override manual (×${pricing.scaleOverride.toFixed(2)})`,
@@ -52,6 +59,18 @@ export function calculateSuggestedStaffing(
 ): Omit<QuoteStaffing, "autoCalculate"> {
   const pax = Math.max(1, Math.round(doc.event.pax));
   const { format, menu } = doc;
+
+  if (format === "libre" && menu.selectedCuts.length === 0 && menu.corderoCount === 0 && !menu.cocktail.enabled && menu.drinks.mode === "cliente") {
+    return {
+      chefAsador: 0,
+      cocineros: 0,
+      copero: 0,
+      garzones: 0,
+      barman: 0,
+      ayudanteBarman: 0,
+      encargadoSalon: 0,
+    };
+  }
 
   const chefAsador =
     format === "coctel_malon"
@@ -186,7 +205,9 @@ export function calculateVenuePrice(
   }
 
   const finalPrice =
-    venueSel.customPrice !== null && Number.isFinite(venueSel.customPrice) && venueSel.customPrice >= 0
+    venueSel.customPrice !== null &&
+    Number.isFinite(venueSel.customPrice) &&
+    venueSel.customPrice >= 0
       ? roundClp(venueSel.customPrice)
       : autoPrice;
 
@@ -217,46 +238,65 @@ function computeInstallments(
   eventDate: string
 ): PaymentInstallment[] {
   const safeSchedule: [number, number, number] = [
-    schedule[0] ?? 30,
-    schedule[1] ?? 30,
-    schedule[2] ?? 40,
+    Math.max(0, Number(schedule[0]) || 0),
+    Math.max(0, Number(schedule[1]) || 0),
+    Math.max(0, Number(schedule[2]) || 0),
   ];
-  const sum = safeSchedule[0] + safeSchedule[1] + safeSchedule[2] || 100;
-
-  const amount1 = roundClp((total * safeSchedule[0]) / sum);
-  const amount2 = roundClp((total * safeSchedule[1]) / sum);
-  const amount3 = Math.max(0, total - amount1 - amount2);
-
   const todayStr = new Date().toISOString().slice(0, 10);
   const secondDue = addDays(todayStr, 30);
   const finalDue = addDays(eventDate, -15);
 
-  return [
+  const meta = [
     {
-      index: 1,
       label: "1er Abono (Reserva no reembolsable)",
-      percentage: safeSchedule[0],
-      amount: amount1,
       dueLabel: "Al confirmar fecha y congelar valor",
       dueDate: todayStr,
     },
     {
-      index: 2,
       label: "2do Abono",
-      percentage: safeSchedule[1],
-      amount: amount2,
       dueLabel: "30 días posteriores al 1er abono",
       dueDate: secondDue,
     },
     {
-      index: 3,
       label: "Saldo final",
-      percentage: safeSchedule[2],
-      amount: amount3,
       dueLabel: "15 días previos al evento",
       dueDate: finalDue,
     },
   ];
+
+  const active = safeSchedule
+    .map((percentage, idx) => ({ percentage, ...meta[idx] }))
+    .filter((entry) => entry.percentage > 0);
+
+  if (active.length === 0) {
+    return [
+      {
+        index: 1,
+        label: "Pago único",
+        percentage: 100,
+        amount: total,
+        dueLabel: "Al confirmar fecha",
+        dueDate: todayStr,
+      },
+    ];
+  }
+
+  const sum = active.reduce((acc, item) => acc + item.percentage, 0) || 100;
+  let remaining = total;
+
+  return active.map((entry, i) => {
+    const isLast = i === active.length - 1;
+    const amount = isLast ? Math.max(0, remaining) : roundClp((total * entry.percentage) / sum);
+    remaining -= amount;
+    return {
+      index: i + 1,
+      label: active.length === 1 ? "Pago único" : active.length === 2 && i === 1 ? "Saldo final" : entry.label,
+      percentage: entry.percentage,
+      amount,
+      dueLabel: active.length === 2 && i === 1 ? "15 días previos al evento" : entry.dueLabel,
+      dueDate: active.length === 2 && i === 1 ? finalDue : entry.dueDate,
+    };
+  });
 }
 
 export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
@@ -268,8 +308,8 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
   const lines: QuoteLineItem[] = [];
   const warnings: string[] = [];
 
-  // 1. Base format line
-  if (format !== "coctel_malon") {
+  // 1. Base format line (skipped for coctel_malon and libre)
+  if (format !== "coctel_malon" && format !== "libre") {
     const rawBase = pricing.basePricePerPax[format] || 0;
     const scaledUnit = roundClp(rawBase * scaleFactor);
     const scaleNote =
@@ -300,7 +340,9 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
     : 0;
 
   if (cocktailEnabled && totalBocados > 0) {
-    const selectedCount = menu.cocktail.selectedItems.length;
+    const selectedCount =
+      menu.cocktail.selectedItems.length +
+      (menu.cocktail.customItems?.length ?? 0);
     const detailParts = [
       menu.cocktail.mode === "fixed_total"
         ? "Modalidad total fijo (Malón)"
@@ -511,24 +553,7 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
     });
   }
 
-  // 12. Custom items
-  for (const custom of doc.customItems) {
-    const qty = Math.max(0, Number(custom.qty) || 0);
-    const unitPrice = Math.max(0, roundClp(custom.unitPrice || 0));
-    if (!custom.name.trim() || qty <= 0) continue;
-    lines.push({
-      id: `custom_${custom.id}`,
-      category: "adicionales",
-      label: custom.name.trim(),
-      detail: custom.detail?.trim() || "Ítem personalizado",
-      qty,
-      unitLabel: "u.",
-      unitPrice,
-      subtotal: roundClp(qty * unitPrice),
-    });
-  }
-
-  // 13. Venue
+  // 12. Venue
   const venueResult = calculateVenuePrice(doc.venue, pax);
   if (venueResult.warning) {
     warnings.push(venueResult.warning);
@@ -546,7 +571,7 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
     });
   }
 
-  // 14. Logistics / Travel fee
+  // 13. Logistics / Travel fee
   const travelFee = Math.max(0, roundClp(doc.logistics.travelFee || 0));
   if (travelFee > 0) {
     lines.push({
@@ -563,6 +588,51 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
     });
   }
 
+  // 14. Flexible Custom Items — Pass 1: fixed & per_pax
+  const activeCustomItems = doc.customItems.filter(
+    (c) => c.enabled !== false && c.name.trim().length > 0
+  );
+
+  for (const custom of activeCustomItems) {
+    if (custom.billingMode === "percent") continue;
+    const isPerPax = custom.billingMode === "per_pax";
+    const qty = isPerPax ? pax : Math.max(0, Number(custom.qty) || 0);
+    if (qty <= 0) continue;
+    const unitPrice = Math.max(0, roundClp(custom.unitPrice || 0));
+    lines.push({
+      id: `custom_${custom.id}`,
+      category: custom.category || "adicionales",
+      label: custom.name.trim(),
+      detail:
+        custom.detail?.trim() ||
+        (isPerPax ? `Tarifa por persona (${pax} PAX)` : "Partida personalizada"),
+      qty,
+      unitLabel: isPerPax ? "PAX" : custom.unitLabel?.trim() || "u.",
+      unitPrice,
+      subtotal: roundClp(qty * unitPrice),
+    });
+  }
+
+  // 15. Flexible Custom Items — Pass 2: percent over running subtotal of all preceding lines
+  const baseForPercent = lines.reduce((acc, l) => acc + l.subtotal, 0);
+  for (const custom of activeCustomItems) {
+    if (custom.billingMode !== "percent") continue;
+    const pct = Math.max(0, Number(custom.unitPrice) || 0);
+    const amount = roundClp(baseForPercent * (pct / 100));
+    lines.push({
+      id: `custom_${custom.id}`,
+      category: custom.category || "otros",
+      label: custom.name.trim(),
+      detail:
+        custom.detail?.trim() ||
+        `${pct}% sobre subtotal acumulado (${baseForPercent.toLocaleString("es-CL")})`,
+      qty: pct,
+      unitLabel: "%",
+      unitPrice: baseForPercent,
+      subtotal: amount,
+    });
+  }
+
   // Category totals
   const categoryTotals: Record<QuoteLineCategory, number> = {
     gastronomia: 0,
@@ -571,6 +641,7 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
     adicionales: 0,
     venue: 0,
     logistica: 0,
+    otros: 0,
   };
   for (const line of lines) {
     categoryTotals[line.category] += line.subtotal;
@@ -590,7 +661,9 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
     doc.commercial.extraDiscountValue > 0
       ? doc.commercial.extraDiscountType === "percent"
         ? roundClp(
-            afterChannel * Math.min(100, Math.max(0, doc.commercial.extraDiscountValue)) / 100
+            (afterChannel *
+              Math.min(100, Math.max(0, doc.commercial.extraDiscountValue))) /
+              100
           )
         : Math.min(afterChannel, roundClp(doc.commercial.extraDiscountValue))
       : 0;
@@ -598,16 +671,24 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
   const manualAdjustment = roundClp(doc.commercial.manualAdjustment || 0);
   const neto = Math.max(
     0,
-    subtotalBeforeDiscounts - matrimoniosClDiscountAmount - extraDiscountAmount + manualAdjustment
+    subtotalBeforeDiscounts -
+      matrimoniosClDiscountAmount -
+      extraDiscountAmount +
+      manualAdjustment
   );
   const iva = doc.commercial.includeIva ? roundClp(neto * 0.19) : 0;
   const total = neto + iva;
 
   // Meat total kg
   const baseMeatKg =
-    format === "coctel_malon"
+    format === "coctel_malon" ||
+    (format === "libre" &&
+      menu.selectedCuts.length === 0 &&
+      menu.meatFixedTotalKg === null)
       ? 0
-      : menu.meatFixedTotalKg !== null && Number.isFinite(menu.meatFixedTotalKg) && menu.meatFixedTotalKg > 0
+      : menu.meatFixedTotalKg !== null &&
+        Number.isFinite(menu.meatFixedTotalKg) &&
+        menu.meatFixedTotalKg > 0
       ? Math.round(menu.meatFixedTotalKg * 10) / 10
       : Math.round(((pax * Math.max(0, menu.meatGramsPerPax)) / 1000) * 10) / 10;
 
@@ -633,7 +714,7 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
     activeStaffing.ayudanteBarman +
     activeStaffing.encargadoSalon;
 
-  // Date warning (< 3 months)
+  // Warnings
   if (/^\d{4}-\d{2}-\d{2}$/.test(doc.event.date)) {
     const [y, m, d] = doc.event.date.split("-").map(Number);
     const eventMs = Date.UTC(y, m - 1, d);
@@ -642,82 +723,118 @@ export function calculateQuote(doc: QuoteDocumentV1): QuoteBreakdown {
     const diffDays = Math.floor((eventMs - todayMs) / 86400000);
     if (diffDays < 0) {
       warnings.push("La fecha del evento ya pasó. Revisa el año antes de enviar.");
-    } else if (diffDays < 90) {
+    } else if (diffDays < 90 && lines.length > 0) {
       warnings.push(
         `Faltan ${diffDays} días para el evento (la política estándar pide confirmar con mínimo 3 meses).`
       );
     }
   }
 
-  // Dynamic Included / Not Included (zero contradictions!)
-  const includedList: string[] = [];
-  const notIncludedList: string[] = [];
-
-  includedList.push(
-    `Equipo en terreno (${totalStaff} personas): ${[
-      activeStaffing.chefAsador ? `${activeStaffing.chefAsador} chef asador` : "",
-      activeStaffing.cocineros ? `${activeStaffing.cocineros} cocineros` : "",
-      activeStaffing.copero ? `${activeStaffing.copero} copero` : "",
-      activeStaffing.garzones ? `${activeStaffing.garzones} garzones` : "",
-      activeStaffing.barman ? `${activeStaffing.barman} barman` : "",
-      activeStaffing.ayudanteBarman ? `${activeStaffing.ayudanteBarman} ayudante barra` : "",
-      activeStaffing.encargadoSalon ? `${activeStaffing.encargadoSalon} encargado salón` : "",
-    ]
-      .filter(Boolean)
-      .join(", ")} + carga/descarga.`
-  );
-
-  if (format !== "coctel_malon") {
-    includedList.push("Parrilla, jaula y cilindro, leña, carbón e insumos gastronómicos.");
+  const schedSum =
+    (Number(doc.commercial.paymentSchedule[0]) || 0) +
+    (Number(doc.commercial.paymentSchedule[1]) || 0) +
+    (Number(doc.commercial.paymentSchedule[2]) || 0);
+  if (schedSum !== 100) {
+    warnings.push(
+      `El plan de pagos suma ${schedSum}% (se prorrateará automáticamente al 100%).`
+    );
   }
-  includedList.push("Mesones rústicos de apoyo, decoración base de estaciones y reuniones de coordinación.");
-  includedList.push("Transporte de personal e implementación del servicio gastronómico.");
 
-  const hasFullTableware =
-    formatDef.includesTablewareInBase || menu.tableware === "vajilla_completa";
-  if (hasFullTableware) {
-    includedList.push("Vajillería, cubertería, cristalería y mantelería de estaciones/servicio.");
+  // Dynamic Included / Not Included
+  let includedList: string[] = [];
+  let notIncludedList: string[] = [];
+
+  if (doc.scope.mode === "custom_only") {
+    includedList = doc.scope.customIncluded.filter((s) => s.trim().length > 0);
+    notIncludedList = doc.scope.customNotIncluded.filter((s) => s.trim().length > 0);
   } else {
-    includedList.push("Platos y cubiertos desechables amigables con el medio ambiente.");
-    notIncludedList.push("Vajillería, cubertería y cristalería tradicional.");
-  }
+    if (totalStaff > 0) {
+      includedList.push(
+        `Equipo en terreno (${totalStaff} personas): ${[
+          activeStaffing.chefAsador ? `${activeStaffing.chefAsador} chef asador` : "",
+          activeStaffing.cocineros ? `${activeStaffing.cocineros} cocineros` : "",
+          activeStaffing.copero ? `${activeStaffing.copero} copero` : "",
+          activeStaffing.garzones ? `${activeStaffing.garzones} garzones` : "",
+          activeStaffing.barman ? `${activeStaffing.barman} barman` : "",
+          activeStaffing.ayudanteBarman ? `${activeStaffing.ayudanteBarman} ayudante barra` : "",
+          activeStaffing.encargadoSalon ? `${activeStaffing.encargadoSalon} encargado salón` : "",
+        ]
+          .filter(Boolean)
+          .join(", ")} + carga/descarga.`
+      );
+    }
 
-  if (menu.diningFurniture) {
-    includedList.push("Mobiliario comedor (mesones/mesas, sillas Crossback o Chiavari) y guirnaldas LED.");
-  } else {
-    notIncludedList.push("Mobiliario de salón (mesas y sillas de comedor).");
-  }
+    const isEmptyLibre =
+      format === "libre" &&
+      menu.selectedCuts.length === 0 &&
+      menu.corderoCount === 0 &&
+      !cocktailEnabled &&
+      menu.drinks.mode === "cliente" &&
+      !menu.diningFurniture;
 
-  if (menu.drinks.mode === "barra_completa") {
-    includedList.push("Mobiliario de barra Fuego de Patio, barman e insumos de aperitivo y barra.");
-  } else if (menu.drinks.mode === "solo_servicio") {
-    includedList.push("Mobiliario de barra Fuego de Patio y atención con barman.");
-    notIncludedList.push("Bebestibles de aperitivo y licores de barra (proveídos por el cliente).");
-  } else {
-    notIncludedList.push("Bebestibles alcohólicos, bebidas y servicio de barra.");
-  }
+    if (!isEmptyLibre) {
+      if (format !== "coctel_malon" && (format !== "libre" || menu.selectedCuts.length > 0 || menu.corderoCount > 0)) {
+        includedList.push("Parrilla, jaula y cilindro, leña, carbón e insumos gastronómicos.");
+      }
+      includedList.push("Mesones rústicos de apoyo, decoración base de estaciones y reuniones de coordinación.");
+      includedList.push("Transporte de personal e implementación del servicio.");
 
-  if (doc.venue.venueId === "none") {
-    notIncludedList.push("Arriendo de salón o centro de eventos.");
-  } else {
-    includedList.push(`Arriendo de recinto asociado: ${venueResult.label}.`);
-  }
+      const hasFullTableware =
+        formatDef.includesTablewareInBase || menu.tableware === "vajilla_completa";
+      if (hasFullTableware) {
+        includedList.push("Vajillería, cubertería, cristalería y mantelería de estaciones/servicio.");
+      } else {
+        includedList.push("Platos y cubiertos desechables amigables con el medio ambiente.");
+        notIncludedList.push("Vajillería, cubertería y cristalería tradicional.");
+      }
 
-  const hasAudioPack = doc.extras.some(
-    (e) => e.qty > 0 && e.id.startsWith("pack_fiesta_")
-  );
-  if (!hasAudioPack) {
-    notIncludedList.push("DJ, amplificación e iluminación de pista.");
-  }
+      if (menu.diningFurniture) {
+        includedList.push("Mobiliario comedor (mesones/mesas, sillas Crossback o Chiavari) y guirnaldas LED.");
+      } else {
+        notIncludedList.push("Mobiliario de salón (mesas y sillas de comedor).");
+      }
 
-  const hasCarpa = doc.extras.some(
-    (e) => e.qty > 0 && e.id.startsWith("carpa_")
-  );
-  if (!hasCarpa && doc.venue.venueId !== "granja_matilde") {
-    notIncludedList.push("Carpas estructurales o cobertura exterior.");
-  }
+      if (menu.drinks.mode === "barra_completa") {
+        includedList.push("Mobiliario de barra Fuego de Patio, barman e insumos de aperitivo y barra.");
+      } else if (menu.drinks.mode === "solo_servicio") {
+        includedList.push("Mobiliario de barra Fuego de Patio y atención con barman.");
+        notIncludedList.push("Bebestibles de aperitivo y licores de barra (proveídos por el cliente).");
+      } else {
+        notIncludedList.push("Bebestibles alcohólicos, bebidas y servicio de barra.");
+      }
 
-  notIncludedList.push("Torta de celebración, fotografía y decoración general del salón.");
+      if (doc.venue.venueId === "none") {
+        notIncludedList.push("Arriendo de salón o centro de eventos.");
+      } else {
+        includedList.push(`Arriendo de recinto asociado: ${venueResult.label}.`);
+      }
+
+      const hasAudioPack = doc.extras.some(
+        (e) => e.qty > 0 && e.id.startsWith("pack_fiesta_")
+      );
+      if (!hasAudioPack) {
+        notIncludedList.push("DJ, amplificación e iluminación de pista.");
+      }
+
+      const hasCarpa = doc.extras.some(
+        (e) => e.qty > 0 && e.id.startsWith("carpa_")
+      );
+      if (!hasCarpa && doc.venue.venueId !== "granja_matilde") {
+        notIncludedList.push("Carpas estructurales o cobertura exterior.");
+      }
+
+      notIncludedList.push("Torta de celebración, fotografía y decoración general del salón.");
+    } else if (doc.venue.venueId !== "none") {
+      includedList.push(`Arriendo de recinto asociado: ${venueResult.label}.`);
+    }
+
+    if (doc.scope.customIncluded.length > 0) {
+      includedList.push(...doc.scope.customIncluded.filter((s) => s.trim().length > 0));
+    }
+    if (doc.scope.customNotIncluded.length > 0) {
+      notIncludedList.push(...doc.scope.customNotIncluded.filter((s) => s.trim().length > 0));
+    }
+  }
 
   return {
     lines,

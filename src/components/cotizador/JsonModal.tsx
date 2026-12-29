@@ -107,7 +107,7 @@ export default function JsonModal({
         <div className="flex items-center justify-between border-b border-brand-charcoal/10 bg-brand-charcoal px-5 py-4 text-brand-cream">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-widest text-brand-gold">
-              Esquema v1.0.0 · Optimizado
+              Esquema v1.1.0 · Compatible v1.0.0
             </p>
             <h2 className="ctz-display text-lg font-bold">Plantilla JSON</h2>
           </div>
@@ -238,7 +238,7 @@ export default function JsonModal({
                   if (importError) setImportError("");
                 }}
                 rows={10}
-                placeholder='Pega aquí el contenido JSON {"schemaVersion":"1.0.0", ...}'
+                placeholder='Pega aquí el contenido JSON {"schemaVersion":"1.1.0", ...}'
                 aria-label="Contenido JSON de cotización"
                 className="w-full rounded-2xl border border-brand-charcoal/20 bg-brand-cream/20 p-3 font-mono text-xs text-brand-charcoal focus:border-brand-gold focus:bg-white focus:outline-none"
               />

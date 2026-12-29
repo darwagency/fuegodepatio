@@ -2,18 +2,68 @@ import type {
   CocktailCategory,
   ExtraCatalogItem,
   ExtraGroupId,
+  PdfOptions,
   PricingConfig,
   QuoteDocumentV1,
   QuoteFormat,
+  QuoteLineCategory,
   QuotePreset,
   VenueCatalogItem,
 } from "./types";
 
 export const APP_ID = "fuego-de-patio-cotizador" as const;
-export const SCHEMA_VERSION = "1.0.0" as const;
+export const SCHEMA_VERSION = "1.1.0" as const;
+
+export const LINE_CATEGORY_LABELS: Record<QuoteLineCategory, string> = {
+  gastronomia: "Gastronomía",
+  bebestibles: "Bebestibles y Barra",
+  montaje: "Menaje y Mobiliario",
+  adicionales: "Adicionales",
+  venue: "Centro de Eventos",
+  logistica: "Logística y Traslado",
+  otros: "Otros",
+};
+
+export const DEFAULT_PDF_OPTIONS: PdfOptions = {
+  headerLabel: "COTIZACIÓN DE SERVICIO",
+  pricingDisplay: "detallado",
+  showUnitPrices: true,
+  showTerms: true,
+};
+
+export const QUICK_CUSTOM_FIELD_PRESETS = [
+  "RUT / Razón Social",
+  "Menú Infantil (niños)",
+  "Restricciones / Alergias",
+  "Productora / Wedding Planner",
+  "Dirección exacta / Maps",
+  "Hora de montaje",
+  "Encargado de recinto",
+  "Temática / Dress code",
+] as const;
+
+export const QUICK_CUSTOM_SECTION_PRESETS = [
+  {
+    title: "Menú Infantil",
+    content: "Indicar cantidad de niños, plato principal, acompañamiento y bebestibles.",
+  },
+  {
+    title: "Opción Vegana / Sin Gluten",
+    content: "Detalle de preparaciones especiales y protocolos para alergias o celiaquía.",
+  },
+  {
+    title: "Cronograma del Evento",
+    content: "Recepción: --:-- hrs · Cóctel: --:-- hrs · Comida principal: --:-- hrs · Término: --:-- hrs.",
+  },
+  {
+    title: "Requerimientos del Recinto",
+    content: "Punto eléctrico requerido, acceso vehicular para montaje, agua potable y espacio de cocina.",
+  },
+] as const;
 
 export const DEFAULT_PRICING: PricingConfig = {
   basePricePerPax: {
+    libre: 0,
     piqueo_parrilla: 42000,
     buffet_asador: 48000,
     coctel_malon: 0,
@@ -49,6 +99,16 @@ export interface FormatDefinition {
 }
 
 export const FORMAT_CATALOG: FormatDefinition[] = [
+  {
+    id: "libre",
+    name: "Libre / Sin plantilla",
+    shortName: "Libre",
+    badge: "100% a medida",
+    description:
+      "Parte desde $0 sin estructura fija. Arma partidas libres, bloques de texto, campos propios o mezcla módulos del catálogo.",
+    defaultTableware: "desechables",
+    includesTablewareInBase: false,
+  },
   {
     id: "piqueo_parrilla",
     name: "Piqueo Parrilla Enjaulada",
@@ -660,11 +720,19 @@ export function clonePricing(): PricingConfig {
 
 function makeBaseDoc(overrides: {
   meta: QuoteDocumentV1["meta"];
-  event: QuoteDocumentV1["event"];
+  event: Omit<QuoteDocumentV1["event"], "customFields"> & {
+    customFields?: QuoteDocumentV1["event"]["customFields"];
+  };
   format: QuoteFormat;
-  menu: QuoteDocumentV1["menu"];
+  menu: Omit<QuoteDocumentV1["menu"], "cocktail"> & {
+    cocktail: Omit<QuoteDocumentV1["menu"]["cocktail"], "customItems"> & {
+      customItems?: string[];
+    };
+  };
   extras?: QuoteDocumentV1["extras"];
   customItems?: QuoteDocumentV1["customItems"];
+  customSections?: QuoteDocumentV1["customSections"];
+  scope?: QuoteDocumentV1["scope"];
   venue?: QuoteDocumentV1["venue"];
   logistics?: QuoteDocumentV1["logistics"];
   commercial?: Partial<QuoteDocumentV1["commercial"]>;
@@ -674,10 +742,19 @@ function makeBaseDoc(overrides: {
     app: APP_ID,
     updatedAt: new Date().toISOString(),
     meta: overrides.meta,
-    event: overrides.event,
+    event: {
+      ...overrides.event,
+      customFields: overrides.event.customFields ?? [],
+    },
     format: overrides.format,
     pricing: clonePricing(),
-    menu: overrides.menu,
+    menu: {
+      ...overrides.menu,
+      cocktail: {
+        ...overrides.menu.cocktail,
+        customItems: overrides.menu.cocktail.customItems ?? [],
+      },
+    },
     staffing: {
       autoCalculate: true,
       chefAsador: 1,
@@ -690,6 +767,12 @@ function makeBaseDoc(overrides: {
     },
     extras: overrides.extras ?? [],
     customItems: overrides.customItems ?? [],
+    customSections: overrides.customSections ?? [],
+    scope: overrides.scope ?? {
+      mode: "auto_plus_custom",
+      customIncluded: [],
+      customNotIncluded: [],
+    },
     venue: overrides.venue ?? { venueId: "none", optionId: "default", customPrice: null },
     logistics: overrides.logistics ?? {
       travelZone: "gran_concepcion",
@@ -706,6 +789,9 @@ function makeBaseDoc(overrides: {
       validityDays: 30,
       paymentSchedule: [30, 30, 40],
       customTermsNotes: "",
+      disabledStandardTerms: [],
+      customClauses: [],
+      pdfOptions: { ...DEFAULT_PDF_OPTIONS },
       ...overrides.commercial,
     },
   };
@@ -1093,36 +1179,38 @@ export function createBlankQuote(): QuoteDocumentV1 {
     event: {
       clientName: "",
       eventTitle: "",
-      eventType: "matrimonio",
+      eventType: "otro",
       date: dateStr,
       timeRange: "Por confirmar",
-      location: "Concepción",
-      pax: 70,
+      location: "",
+      pax: 50,
       contactPhone: "",
       contactEmail: "",
       channel: "directo",
       season: "2026 - 2027",
       notes: "",
+      customFields: [],
     },
-    format: "piqueo_parrilla",
+    format: "libre",
     menu: {
       meatGramsPerPax: 450,
       meatFixedTotalKg: null,
-      selectedCuts: [...DEFAULT_MEAT_CUTS],
+      selectedCuts: [],
       corderoCount: 0,
       cocktail: {
-        enabled: true,
+        enabled: false,
         mode: "per_pax",
         bocadosPerPax: 6,
-        fixedTotalBocados: 420,
+        fixedTotalBocados: 300,
         selectedItems: [],
+        customItems: [],
       },
       mediterranea: false,
       hotSides: [],
       coldSides: [],
-      mesonCampestre: true,
+      mesonCampestre: false,
       desserts: { enabled: false, unitsPerPax: 3, selectedItems: [] },
-      coffeeStation: true,
+      coffeeStation: false,
       drinks: {
         mode: "cliente",
         mocktails: false,

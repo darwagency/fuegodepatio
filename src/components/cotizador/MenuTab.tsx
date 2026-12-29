@@ -21,7 +21,7 @@ import type {
   QuoteDocumentV1,
   TablewareMode,
 } from "@/lib/cotizador/types";
-import { IconChevronDown, IconMinus, IconPlus, IconSearch } from "./Icons";
+import { IconChevronDown, IconMinus, IconPlus, IconSearch, IconX } from "./Icons";
 
 interface MenuTabProps {
   doc: QuoteDocumentV1;
@@ -33,6 +33,47 @@ function toggleString(list: string[], value: string): string[] {
   return list.includes(value)
     ? list.filter((item) => item !== value)
     : [...list, value];
+}
+
+function CustomChipAdder({
+  placeholder,
+  onAdd,
+}: {
+  placeholder: string;
+  onAdd: (value: string) => void;
+}) {
+  const [val, setVal] = useState("");
+  const submit = () => {
+    const trimmed = val.trim();
+    if (!trimmed) return;
+    onAdd(trimmed);
+    setVal("");
+  };
+  return (
+    <div className="mt-2.5 flex gap-2">
+      <input
+        type="text"
+        value={val}
+        onChange={(e) => setVal(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submit();
+          }
+        }}
+        placeholder={placeholder}
+        className="min-h-9 min-w-0 flex-1 rounded-xl border border-brand-charcoal/20 bg-brand-cream/20 px-3 text-xs focus:border-brand-gold focus:bg-white focus:outline-none"
+      />
+      <button
+        type="button"
+        onClick={submit}
+        className="inline-flex min-h-9 shrink-0 items-center gap-1 rounded-xl bg-brand-charcoal px-3 text-xs font-bold text-brand-gold"
+      >
+        <IconPlus className="size-3.5" />
+        <span>Agregar</span>
+      </button>
+    </div>
+  );
 }
 
 function ToggleSwitch({
@@ -64,6 +105,14 @@ function ToggleSwitch({
   );
 }
 
+function mergeCatalogAndCustom(
+  catalog: readonly string[],
+  selected: string[]
+): string[] {
+  const extras = selected.filter((s) => !catalog.includes(s));
+  return [...catalog, ...extras];
+}
+
 export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
   const [cocktailOpen, setCocktailOpen] = useState(false);
   const [cocktailQuery, setCocktailQuery] = useState("");
@@ -75,7 +124,9 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
   const formatDef =
     FORMAT_CATALOG.find((f) => f.id === doc.format) ?? FORMAT_CATALOG[0];
   const isMalon = doc.format === "coctel_malon";
+  const isLibre = doc.format === "libre";
   const cocktailEnabled = isMalon || doc.menu.cocktail.enabled;
+  const customCocktailItems = doc.menu.cocktail.customItems ?? [];
 
   const filteredCategories = useMemo(() => {
     const q = cocktailQuery.trim().toLowerCase();
@@ -128,8 +179,30 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
     }));
   };
 
+  const allMeatCuts = mergeCatalogAndCustom(MEAT_CUTS, doc.menu.selectedCuts);
+  const allHotSides = mergeCatalogAndCustom(HOT_SIDES, doc.menu.hotSides);
+  const allColdSides = mergeCatalogAndCustom(COLD_SIDES, doc.menu.coldSides);
+  const allDesserts = mergeCatalogAndCustom(
+    DESSERTS_CATALOG,
+    doc.menu.desserts.selectedItems
+  );
+  const allSpirits = mergeCatalogAndCustom(
+    SPIRITS_CATALOG,
+    doc.menu.drinks.selectedSpirits
+  );
+  const allTrasnoche = mergeCatalogAndCustom(
+    TRASNOCHE_CATALOG,
+    doc.menu.trasnoche.items
+  );
+
   return (
     <div className="space-y-5">
+      {isLibre && (
+        <div className="rounded-2xl border border-brand-gold/40 bg-brand-cream/70 px-4 py-3 text-xs leading-relaxed text-brand-charcoal">
+          <strong>Modo libre:</strong> puedes combinar módulos del catálogo aquí abajo con tus partidas personalizadas en la pestaña <strong>A medida</strong>. Todo lo que dejes apagado no suma cobro ni aparece en el PDF.
+        </div>
+      )}
+
       {/* Cóctel & Bocados */}
       <section className="rounded-2xl border border-brand-charcoal/10 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex items-start justify-between gap-3">
@@ -291,6 +364,60 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
               </div>
             )}
 
+            {/* Bocados personalizados */}
+            <div>
+              {customCocktailItems.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {customCocktailItems.map((item) => (
+                    <span
+                      key={item}
+                      className="inline-flex items-center gap-1 rounded-full border border-brand-gold bg-brand-gold/25 px-3 py-1 text-xs font-semibold text-brand-charcoal"
+                    >
+                      <span>{item}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange((prev) => ({
+                            ...prev,
+                            menu: {
+                              ...prev.menu,
+                              cocktail: {
+                                ...prev.menu.cocktail,
+                                customItems: (prev.menu.cocktail.customItems ?? []).filter(
+                                  (x) => x !== item
+                                ),
+                              },
+                            },
+                          }))
+                        }
+                        aria-label={`Quitar ${item}`}
+                        className="rounded-full hover:bg-black/10"
+                      >
+                        <IconX className="size-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <CustomChipAdder
+                placeholder="Agregar bocado propio fuera de carta..."
+                onAdd={(val) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    menu: {
+                      ...prev.menu,
+                      cocktail: {
+                        ...prev.menu.cocktail,
+                        customItems: Array.from(
+                          new Set([...(prev.menu.cocktail.customItems ?? []), val])
+                        ),
+                      },
+                    },
+                  }))
+                }
+              />
+            </div>
+
             {/* Selector carta 12 categorías */}
             <div className="rounded-xl border border-brand-charcoal/12 bg-brand-cream/25">
               <button
@@ -303,7 +430,7 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
                     Carta de Bocados (12 categorías)
                   </span>
                   <span className="ml-2 rounded-full bg-brand-gold/30 px-2 py-0.5 text-[11px] font-bold text-brand-charcoal">
-                    {doc.menu.cocktail.selectedItems.length} elegidos
+                    {doc.menu.cocktail.selectedItems.length + customCocktailItems.length} elegidos
                   </span>
                 </div>
                 <IconChevronDown
@@ -479,7 +606,6 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
             </span>
           </div>
 
-          {/* Gramaje */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {[
               { label: "400 g/PAX", grams: 400, fixed: null },
@@ -538,13 +664,12 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
             />
           </div>
 
-          {/* Cuts chips */}
           <div className="mt-4">
             <p className="mb-2 text-xs font-semibold text-brand-charcoal/75">
               Cortes incluidos ({doc.menu.selectedCuts.length})
             </p>
             <div className="flex flex-wrap gap-2">
-              {MEAT_CUTS.map((cut) => {
+              {allMeatCuts.map((cut) => {
                 const selected = doc.menu.selectedCuts.includes(cut);
                 return (
                   <button
@@ -570,9 +695,20 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
                 );
               })}
             </div>
+            <CustomChipAdder
+              placeholder="Agregar corte personalizado (ej: Asado de tira)..."
+              onAdd={(val) =>
+                onChange((prev) => ({
+                  ...prev,
+                  menu: {
+                    ...prev.menu,
+                    selectedCuts: Array.from(new Set([...prev.menu.selectedCuts, val])),
+                  },
+                }))
+              }
+            />
           </div>
 
-          {/* Cordero al Palo */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-gold/35 bg-brand-cream/55 p-3.5">
             <div>
               <p className="text-sm font-bold text-brand-charcoal">
@@ -649,10 +785,10 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
 
           <div className="border-t border-brand-charcoal/10 pt-4">
             <h3 className="ctz-subheading mb-2 font-bold text-brand-charcoal">
-              Guarniciones Calientes (Buffet)
+              Guarniciones Calientes
             </h3>
             <div className="flex flex-wrap gap-2">
-              {HOT_SIDES.map((side) => {
+              {allHotSides.map((side) => {
                 const selected = doc.menu.hotSides.includes(side);
                 return (
                   <button
@@ -678,14 +814,26 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
                 );
               })}
             </div>
+            <CustomChipAdder
+              placeholder="Agregar guarnición caliente propia..."
+              onAdd={(val) =>
+                onChange((prev) => ({
+                  ...prev,
+                  menu: {
+                    ...prev.menu,
+                    hotSides: Array.from(new Set([...prev.menu.hotSides, val])),
+                  },
+                }))
+              }
+            />
           </div>
 
           <div>
             <h3 className="ctz-subheading mb-2 font-bold text-brand-charcoal">
-              Ensaladas Frías (Buffet)
+              Ensaladas Frías
             </h3>
             <div className="flex flex-wrap gap-2">
-              {COLD_SIDES.map((side) => {
+              {allColdSides.map((side) => {
                 const selected = doc.menu.coldSides.includes(side);
                 return (
                   <button
@@ -711,6 +859,18 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
                 );
               })}
             </div>
+            <CustomChipAdder
+              placeholder="Agregar ensalada propia..."
+              onAdd={(val) =>
+                onChange((prev) => ({
+                  ...prev,
+                  menu: {
+                    ...prev.menu,
+                    coldSides: Array.from(new Set([...prev.menu.coldSides, val])),
+                  },
+                }))
+              }
+            />
           </div>
         </section>
       )}
@@ -746,35 +906,54 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
         </div>
 
         {doc.menu.desserts.enabled && (
-          <div className="flex flex-wrap gap-2">
-            {DESSERTS_CATALOG.map((d) => {
-              const selected = doc.menu.desserts.selectedItems.includes(d);
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() =>
-                    onChange((prev) => ({
-                      ...prev,
-                      menu: {
-                        ...prev.menu,
-                        desserts: {
-                          ...prev.menu.desserts,
-                          selectedItems: toggleString(prev.menu.desserts.selectedItems, d),
+          <div>
+            <div className="flex flex-wrap gap-2">
+              {allDesserts.map((d) => {
+                const selected = doc.menu.desserts.selectedItems.includes(d);
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() =>
+                      onChange((prev) => ({
+                        ...prev,
+                        menu: {
+                          ...prev.menu,
+                          desserts: {
+                            ...prev.menu.desserts,
+                            selectedItems: toggleString(prev.menu.desserts.selectedItems, d),
+                          },
                         },
-                      },
-                    }))
-                  }
-                  className={`min-h-9 rounded-xl border px-3 py-1.5 text-xs transition ${
-                    selected
-                      ? "border-brand-gold bg-brand-gold/25 font-semibold text-brand-charcoal"
-                      : "border-brand-charcoal/12 bg-white text-brand-charcoal/70"
-                  }`}
-                >
-                  {d}
-                </button>
-              );
-            })}
+                      }))
+                    }
+                    className={`min-h-9 rounded-xl border px-3 py-1.5 text-xs transition ${
+                      selected
+                        ? "border-brand-gold bg-brand-gold/25 font-semibold text-brand-charcoal"
+                        : "border-brand-charcoal/12 bg-white text-brand-charcoal/70"
+                    }`}
+                  >
+                    {d}
+                  </button>
+                );
+              })}
+            </div>
+            <CustomChipAdder
+              placeholder="Agregar postre personalizado..."
+              onAdd={(val) =>
+                onChange((prev) => ({
+                  ...prev,
+                  menu: {
+                    ...prev.menu,
+                    desserts: {
+                      ...prev.menu.desserts,
+                      selectedItems: Array.from(
+                        new Set([...prev.menu.desserts.selectedItems, val])
+                      ),
+                    },
+                  },
+                }))
+              }
+            />
           </div>
         )}
 
@@ -813,11 +992,7 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           {[
-            {
-              id: "cliente" as const,
-              title: "Cliente provee",
-              sub: "$0 · Sin barra",
-            },
+            { id: "cliente" as const, title: "Cliente provee", sub: "$0 · Sin barra" },
             {
               id: "solo_servicio" as const,
               title: "Solo barra + barman",
@@ -855,10 +1030,10 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
         {doc.menu.drinks.mode === "barra_completa" && (
           <div>
             <p className="mb-2 text-xs font-semibold text-brand-charcoal/75">
-              Destilados a elegir (sugerido 2)
+              Destilados / tragos a incluir
             </p>
             <div className="flex flex-wrap gap-2">
-              {SPIRITS_CATALOG.map((spirit) => {
+              {allSpirits.map((spirit) => {
                 const selected = doc.menu.drinks.selectedSpirits.includes(spirit);
                 return (
                   <button
@@ -890,6 +1065,23 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
                 );
               })}
             </div>
+            <CustomChipAdder
+              placeholder="Agregar trago o destilado propio (ej: Aperol Spritz)..."
+              onAdd={(val) =>
+                onChange((prev) => ({
+                  ...prev,
+                  menu: {
+                    ...prev.menu,
+                    drinks: {
+                      ...prev.menu.drinks,
+                      selectedSpirits: Array.from(
+                        new Set([...prev.menu.drinks.selectedSpirits, val])
+                      ),
+                    },
+                  },
+                }))
+              }
+            />
           </div>
         )}
 
@@ -917,6 +1109,31 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
                 },
               }))
             }
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label
+            htmlFor="ctz-drinks-notes"
+            className="text-xs font-semibold text-brand-charcoal/75"
+          >
+            Notas de barra / bebestibles (aparece en el PDF)
+          </label>
+          <textarea
+            id="ctz-drinks-notes"
+            rows={2}
+            value={doc.menu.drinks.notes}
+            onChange={(e) =>
+              onChange((prev) => ({
+                ...prev,
+                menu: {
+                  ...prev.menu,
+                  drinks: { ...prev.menu.drinks, notes: e.target.value },
+                },
+              }))
+            }
+            placeholder="Ej: Vino reserva 1 botella c/3 personas, espumante brindis, hielo incluido..."
+            className="w-full rounded-xl border border-brand-charcoal/20 px-3 py-2 text-xs"
           />
         </div>
       </section>
@@ -950,35 +1167,52 @@ export default function MenuTab({ doc, breakdown, onChange }: MenuTabProps) {
           />
         </div>
         {doc.menu.trasnoche.enabled && (
-          <div className="flex flex-wrap gap-2">
-            {TRASNOCHE_CATALOG.map((item) => {
-              const selected = doc.menu.trasnoche.items.includes(item);
-              return (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() =>
-                    onChange((prev) => ({
-                      ...prev,
-                      menu: {
-                        ...prev.menu,
-                        trasnoche: {
-                          ...prev.menu.trasnoche,
-                          items: toggleString(prev.menu.trasnoche.items, item),
+          <div>
+            <div className="flex flex-wrap gap-2">
+              {allTrasnoche.map((item) => {
+                const selected = doc.menu.trasnoche.items.includes(item);
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() =>
+                      onChange((prev) => ({
+                        ...prev,
+                        menu: {
+                          ...prev.menu,
+                          trasnoche: {
+                            ...prev.menu.trasnoche,
+                            items: toggleString(prev.menu.trasnoche.items, item),
+                          },
                         },
-                      },
-                    }))
-                  }
-                  className={`min-h-9 rounded-xl border px-3 py-1.5 text-left text-xs transition ${
-                    selected
-                      ? "border-brand-gold bg-brand-gold/25 font-semibold text-brand-charcoal"
-                      : "border-brand-charcoal/12 bg-white text-brand-charcoal/70"
-                  }`}
-                >
-                  {item}
-                </button>
-              );
-            })}
+                      }))
+                    }
+                    className={`min-h-9 rounded-xl border px-3 py-1.5 text-left text-xs transition ${
+                      selected
+                        ? "border-brand-gold bg-brand-gold/25 font-semibold text-brand-charcoal"
+                        : "border-brand-charcoal/12 bg-white text-brand-charcoal/70"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                );
+              })}
+            </div>
+            <CustomChipAdder
+              placeholder="Agregar opción de trasnoche propia..."
+              onAdd={(val) =>
+                onChange((prev) => ({
+                  ...prev,
+                  menu: {
+                    ...prev.menu,
+                    trasnoche: {
+                      ...prev.menu.trasnoche,
+                      items: Array.from(new Set([...prev.menu.trasnoche.items, val])),
+                    },
+                  },
+                }))
+              }
+            />
           </div>
         )}
       </section>

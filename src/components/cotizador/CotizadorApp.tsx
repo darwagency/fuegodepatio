@@ -11,6 +11,7 @@ import {
   parseAndValidateQuoteJson,
 } from "@/lib/cotizador/schema";
 import type { QuoteDocumentV1 } from "@/lib/cotizador/types";
+import CustomBuilderTab from "./CustomBuilderTab";
 import EventoTab from "./EventoTab";
 import ExtrasTab from "./ExtrasTab";
 import {
@@ -18,6 +19,7 @@ import {
   IconCode,
   IconFileText,
   IconLayers,
+  IconListPlus,
   IconLogout,
   IconSliders,
   IconUtensils,
@@ -31,7 +33,13 @@ import TarifasTab from "./TarifasTab";
 
 const DRAFT_KEY = "fdp_cotizador_draft_v1";
 
-type TabId = "evento" | "menu" | "extras" | "tarifas" | "resumen";
+type TabId =
+  | "evento"
+  | "a_medida"
+  | "menu"
+  | "extras"
+  | "tarifas"
+  | "resumen";
 
 const TABS: Array<{
   id: TabId;
@@ -39,6 +47,7 @@ const TABS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "evento", label: "Evento", icon: IconCalendar },
+  { id: "a_medida", label: "A medida", icon: IconListPlus },
   { id: "menu", label: "Menú", icon: IconUtensils },
   { id: "extras", label: "Extras", icon: IconLayers },
   { id: "tarifas", label: "Tarifas", icon: IconSliders },
@@ -57,7 +66,7 @@ function loadInitialDraft(): QuoteDocumentV1 {
   } catch {
     // Ignore storage access errors
   }
-  return createDefaultQuote("matrimonio_70");
+  return createDefaultQuote("blank");
 }
 
 function CotizadorWorkspace({ logout }: { logout: () => void }) {
@@ -100,6 +109,10 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
   }, [doc]);
 
   const breakdown = useMemo(() => calculateQuote(doc), [doc]);
+
+  const customBadgeCount =
+    doc.customItems.filter((c) => c.enabled !== false).length +
+    doc.customSections.length;
 
   const updateDoc = (updater: (prev: QuoteDocumentV1) => QuoteDocumentV1) => {
     setDoc((prev) => ({
@@ -167,193 +180,231 @@ function CotizadorWorkspace({ logout }: { logout: () => void }) {
 
   const handleSelectPreset = (nextDoc: QuoteDocumentV1, label: string) => {
     setDoc(nextDoc);
-    showToast(`Plantilla cargada: ${label}`, "ok");
+    if (!nextDoc.meta.templateName) {
+      setActiveTab("a_medida");
+    }
+    showToast(`Cargado: ${label}`, "ok");
+  };
+
+  const handleStartBlank = (blankDoc: QuoteDocumentV1) => {
+    setDoc(blankDoc);
+    showToast("Cotización en blanco lista (modo libre)", "ok");
   };
 
   return (
     <div className="cotizador-app flex min-h-[100svh] flex-col pb-24 lg:pb-10">
-          {/* Top Bar */}
-          <header className="sticky top-0 z-40 border-b border-brand-cream/10 bg-brand-charcoal text-brand-cream shadow-md">
-            <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <Image
-                  src="/brand/isotipo-fogata.png"
-                  alt="Fuego de Patio"
-                  width={36}
-                  height={36}
-                  className="size-8 shrink-0 object-contain sm:size-9"
-                />
-                <div className="min-w-0">
-                  <p className="ctz-display truncate text-base font-bold leading-tight text-brand-cream sm:text-lg">
-                    Cotizador Interno
-                  </p>
-                  <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-brand-gold">
-                    {doc.meta.quoteId} · v{doc.meta.version} · Prueba local
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-                <button
-                  type="button"
-                  onClick={() => setJsonModal({ open: true, mode: "export" })}
-                  aria-label="Abrir JSON"
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-brand-cream/20 bg-white/5 px-2.5 text-xs font-bold text-brand-cream transition hover:bg-white/10 sm:px-3"
-                >
-                  <IconCode className="size-4 text-brand-gold" />
-                  <span className="hidden sm:inline">JSON</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportPdf}
-                  disabled={isExportingPdf}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-brand-gold px-2.5 text-xs font-bold text-brand-charcoal transition hover:brightness-95 disabled:opacity-60 sm:px-3.5"
-                >
-                  <IconFileText className="size-4" />
-                  <span>{isExportingPdf ? "..." : "PDF"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={logout}
-                  aria-label="Cerrar sesión"
-                  title="Cerrar sesión"
-                  className="inline-flex size-9 items-center justify-center rounded-xl border border-brand-cream/15 text-brand-cream/80 transition hover:bg-white/10 hover:text-brand-gold"
-                >
-                  <IconLogout className="size-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Step Tabs */}
-            <nav
-              aria-label="Secciones del cotizador"
-              className="no-scrollbar mx-auto flex max-w-7xl gap-1 overflow-x-auto border-t border-brand-cream/8 px-3 py-1.5 sm:px-6"
-            >
-              {TABS.map((tab) => {
-                const Icon = tab.icon;
-                const active = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition ${
-                      active
-                        ? "bg-brand-gold text-brand-charcoal"
-                        : "text-brand-cream/75 hover:bg-white/10 hover:text-brand-cream"
-                    }`}
-                  >
-                    <Icon className="size-3.5" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </header>
-
-          {/* Main Content */}
-          <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_370px] lg:items-start">
-              {/* Left Editor / Full Summary */}
-              <div className="min-w-0">
-                {activeTab === "evento" && (
-                  <EventoTab
-                    doc={doc}
-                    breakdown={breakdown}
-                    onChange={updateDoc}
-                    onOpenPresets={() => setPresetsOpen(true)}
-                  />
-                )}
-                {activeTab === "menu" && (
-                  <MenuTab doc={doc} breakdown={breakdown} onChange={updateDoc} />
-                )}
-                {activeTab === "extras" && (
-                  <ExtrasTab doc={doc} breakdown={breakdown} onChange={updateDoc} />
-                )}
-                {activeTab === "tarifas" && (
-                  <TarifasTab doc={doc} breakdown={breakdown} onChange={updateDoc} />
-                )}
-                {activeTab === "resumen" && (
-                  <SummaryPanel
-                    doc={doc}
-                    breakdown={breakdown}
-                    mode="full"
-                    isExportingPdf={isExportingPdf}
-                    onExportPdf={handleExportPdf}
-                    onOpenJsonExport={() =>
-                      setJsonModal({ open: true, mode: "export" })
-                    }
-                    onOpenJsonImport={() =>
-                      setJsonModal({ open: true, mode: "import" })
-                    }
-                    onCopyWhatsApp={handleCopyWhatsApp}
-                    onToggleBarQuick={handleToggleBarQuick}
-                  />
-                )}
-              </div>
-
-              {/* Sticky Desktop Sidebar Summary */}
-              <aside className="hidden lg:sticky lg:top-[116px] lg:block">
-                <SummaryPanel
-                  doc={doc}
-                  breakdown={breakdown}
-                  mode="sidebar"
-                  isExportingPdf={isExportingPdf}
-                  onExportPdf={handleExportPdf}
-                  onOpenJsonExport={() =>
-                    setJsonModal({ open: true, mode: "export" })
-                  }
-                  onOpenJsonImport={() =>
-                    setJsonModal({ open: true, mode: "import" })
-                  }
-                  onCopyWhatsApp={handleCopyWhatsApp}
-                  onToggleBarQuick={handleToggleBarQuick}
-                />
-              </aside>
-            </div>
-          </main>
-
-          {/* Sticky Mobile Bottom Bar */}
-          <div className="cotizador-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-brand-gold/30 bg-brand-charcoal px-3 pt-2.5 text-brand-cream shadow-[0_-8px_24px_rgba(45,32,23,0.28)] lg:hidden">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-gold">
-                  {doc.commercial.includeIva ? "Total c/ IVA" : "Total Neto"} · {doc.event.pax} PAX
-                </p>
-                <div className="flex items-baseline gap-2">
-                  <span className="cotizador-tabular text-lg font-extrabold text-white">
-                    {formatClp(breakdown.total)}
-                  </span>
-                  <span className="cotizador-tabular truncate text-[11px] text-brand-cream/70">
-                    {formatClp(
-                      doc.commercial.includeIva
-                        ? breakdown.totalPerPax
-                        : breakdown.pricePerPax
-                    )}
-                    /pax
-                  </span>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("resumen")}
-                  className="min-h-10 rounded-xl border border-brand-cream/25 bg-white/10 px-3 text-xs font-bold text-brand-cream"
-                >
-                  Resumen
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportPdf}
-                  disabled={isExportingPdf}
-                  className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-brand-gold px-3.5 text-xs font-bold text-brand-charcoal disabled:opacity-60"
-                >
-                  <IconFileText className="size-3.5" />
-                  <span>{isExportingPdf ? "..." : "PDF"}</span>
-                </button>
-              </div>
+      {/* Top Bar */}
+      <header className="sticky top-0 z-40 border-b border-brand-cream/10 bg-brand-charcoal text-brand-cream shadow-md">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Image
+              src="/brand/isotipo-fogata.png"
+              alt="Fuego de Patio"
+              width={36}
+              height={36}
+              className="size-8 shrink-0 object-contain sm:size-9"
+            />
+            <div className="min-w-0">
+              <p className="ctz-display truncate text-base font-bold leading-tight text-brand-cream sm:text-lg">
+                Cotizador Interno
+              </p>
+              <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-brand-gold">
+                {doc.meta.quoteId} · v{doc.meta.version} ·{" "}
+                {doc.format === "libre" ? "Modo libre" : "Catálogo"}
+              </p>
             </div>
           </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setJsonModal({ open: true, mode: "export" })}
+              aria-label="Abrir JSON"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-brand-cream/20 bg-white/5 px-2.5 text-xs font-bold text-brand-cream transition hover:bg-white/10 sm:px-3"
+            >
+              <IconCode className="size-4 text-brand-gold" />
+              <span className="hidden sm:inline">JSON</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={isExportingPdf}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-brand-gold px-2.5 text-xs font-bold text-brand-charcoal transition hover:brightness-95 disabled:opacity-60 sm:px-3.5"
+            >
+              <IconFileText className="size-4" />
+              <span>{isExportingPdf ? "..." : "PDF"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              aria-label="Cerrar sesión"
+              title="Cerrar sesión"
+              className="inline-flex size-9 items-center justify-center rounded-xl border border-brand-cream/15 text-brand-cream/80 transition hover:bg-white/10 hover:text-brand-gold"
+            >
+              <IconLogout className="size-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Step Tabs */}
+        <nav
+          aria-label="Secciones del cotizador"
+          className="no-scrollbar mx-auto flex max-w-7xl gap-1 overflow-x-auto border-t border-brand-cream/8 px-3 py-1.5 sm:px-6"
+        >
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition ${
+                  active
+                    ? "bg-brand-gold text-brand-charcoal"
+                    : "text-brand-cream/75 hover:bg-white/10 hover:text-brand-cream"
+                }`}
+              >
+                <Icon className="size-3.5" />
+                <span>{tab.label}</span>
+                {tab.id === "a_medida" && customBadgeCount > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold leading-none ${
+                      active
+                        ? "bg-brand-charcoal text-brand-gold"
+                        : "bg-brand-gold/25 text-brand-gold"
+                    }`}
+                  >
+                    {customBadgeCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_370px] lg:items-start">
+          {/* Left Editor / Full Summary */}
+          <div className="min-w-0">
+            {activeTab === "evento" && (
+              <EventoTab
+                doc={doc}
+                breakdown={breakdown}
+                onChange={updateDoc}
+                onOpenPresets={() => setPresetsOpen(true)}
+                onStartBlank={handleStartBlank}
+                onJumpToCustom={() => setActiveTab("a_medida")}
+              />
+            )}
+            {activeTab === "a_medida" && (
+              <CustomBuilderTab
+                doc={doc}
+                breakdown={breakdown}
+                onChange={updateDoc}
+              />
+            )}
+            {activeTab === "menu" && (
+              <MenuTab doc={doc} breakdown={breakdown} onChange={updateDoc} />
+            )}
+            {activeTab === "extras" && (
+              <ExtrasTab
+                doc={doc}
+                breakdown={breakdown}
+                onChange={updateDoc}
+                onJumpToCustom={() => setActiveTab("a_medida")}
+              />
+            )}
+            {activeTab === "tarifas" && (
+              <TarifasTab doc={doc} breakdown={breakdown} onChange={updateDoc} />
+            )}
+            {activeTab === "resumen" && (
+              <SummaryPanel
+                doc={doc}
+                breakdown={breakdown}
+                mode="full"
+                isExportingPdf={isExportingPdf}
+                onExportPdf={handleExportPdf}
+                onOpenJsonExport={() =>
+                  setJsonModal({ open: true, mode: "export" })
+                }
+                onOpenJsonImport={() =>
+                  setJsonModal({ open: true, mode: "import" })
+                }
+                onCopyWhatsApp={handleCopyWhatsApp}
+                onToggleBarQuick={handleToggleBarQuick}
+                onJumpToCustom={() => setActiveTab("a_medida")}
+                onOpenPresets={() => setPresetsOpen(true)}
+              />
+            )}
+          </div>
+
+          {/* Sticky Desktop Sidebar Summary */}
+          <aside className="hidden lg:sticky lg:top-[116px] lg:block">
+            <SummaryPanel
+              doc={doc}
+              breakdown={breakdown}
+              mode="sidebar"
+              isExportingPdf={isExportingPdf}
+              onExportPdf={handleExportPdf}
+              onOpenJsonExport={() =>
+                setJsonModal({ open: true, mode: "export" })
+              }
+              onOpenJsonImport={() =>
+                setJsonModal({ open: true, mode: "import" })
+              }
+              onCopyWhatsApp={handleCopyWhatsApp}
+              onToggleBarQuick={handleToggleBarQuick}
+              onJumpToCustom={() => setActiveTab("a_medida")}
+              onOpenPresets={() => setPresetsOpen(true)}
+            />
+          </aside>
+        </div>
+      </main>
+
+      {/* Sticky Mobile Bottom Bar */}
+      <div className="cotizador-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-brand-gold/30 bg-brand-charcoal px-3 pt-2.5 text-brand-cream shadow-[0_-8px_24px_rgba(45,32,23,0.28)] lg:hidden">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-gold">
+              {doc.commercial.includeIva ? "Total c/ IVA" : "Total Neto"} · {doc.event.pax} PAX
+            </p>
+            <div className="flex items-baseline gap-2">
+              <span className="cotizador-tabular text-lg font-extrabold text-white">
+                {formatClp(breakdown.total)}
+              </span>
+              <span className="cotizador-tabular truncate text-[11px] text-brand-cream/70">
+                {formatClp(
+                  doc.commercial.includeIva
+                    ? breakdown.totalPerPax
+                    : breakdown.pricePerPax
+                )}
+                /pax
+              </span>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab("resumen")}
+              className="min-h-10 rounded-xl border border-brand-cream/25 bg-white/10 px-3 text-xs font-bold text-brand-cream"
+            >
+              Resumen
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={isExportingPdf}
+              className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-brand-gold px-3.5 text-xs font-bold text-brand-charcoal disabled:opacity-60"
+            >
+              <IconFileText className="size-3.5" />
+              <span>{isExportingPdf ? "..." : "PDF"}</span>
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* Modals */}
       {jsonModal.open && (

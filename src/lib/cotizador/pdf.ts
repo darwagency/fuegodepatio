@@ -2,13 +2,14 @@ import {
   COCKTAIL_CATEGORIES,
   COCKTAIL_ITEM_MAP,
   FORMAT_CATALOG,
+  LINE_CATEGORY_LABELS,
   MEDITERRANEA_DESCRIPTION,
   MESON_CAMPESTRE_DESCRIPTION,
   MOCKTAILS_DESCRIPTION,
   STANDARD_COMMERCIAL_TERMS,
 } from "./catalog";
 import { buildQuoteFilename, formatClp, formatDateEs } from "./schema";
-import type { QuoteBreakdown, QuoteDocumentV1 } from "./types";
+import type { QuoteBreakdown, QuoteDocumentV1, QuoteLineCategory } from "./types";
 
 const CHARCOAL: [number, number, number] = [45, 32, 23];
 const GOLD: [number, number, number] = [222, 170, 79];
@@ -144,10 +145,16 @@ export async function exportQuoteToPdf(
 
   // Right-aligned metadata
   const todayStr = formatDateEs(new Date().toISOString().slice(0, 10));
+  const pdfOpts = doc.commercial.pdfOptions;
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(8);
   pdf.setTextColor(...GOLD);
-  pdf.text("COTIZACION DE SERVICIO", pageWidth - margin, 12, { align: "right" });
+  pdf.text(
+    pdfSafe((pdfOpts.headerLabel || "COTIZACION DE SERVICIO").toUpperCase()),
+    pageWidth - margin,
+    12,
+    { align: "right" }
+  );
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(11);
   pdf.setTextColor(...CREAM);
@@ -180,7 +187,7 @@ export async function exportQuoteToPdf(
   const headline =
     doc.event.eventTitle ||
     doc.event.clientName ||
-    `Propuesta ${formatDef.name}`;
+    (doc.format === "libre" ? "Propuesta Personalizada" : `Propuesta ${formatDef.name}`);
   pdf.text(pdfSafe(headline), margin, y);
   y += 5.5;
   pdf.setFont("helvetica", "normal");
@@ -195,13 +202,15 @@ export async function exportQuoteToPdf(
   );
   y += 7;
 
-  // 2. Event Details Table
-  y = drawSectionTitle("1. Antecedentes del Evento", y);
+  let sectionNum = 1;
+
+  // 1. Event Details Table (+ indexed customFields)
+  y = drawSectionTitle(`${sectionNum++}. Antecedentes del Evento`, y);
   const channelLabel =
     doc.event.channel === "matrimonios_cl"
       ? "Matrimonios.cl (-3% dscto.)"
       : "Contacto Directo";
-  const eventRows = [
+  const eventRows: string[][] = [
     [
       "Cliente",
       pdfSafe(doc.event.clientName || "Por confirmar"),
@@ -228,6 +237,20 @@ export async function exportQuoteToPdf(
     ],
   ];
 
+  const visibleCustomFields = doc.event.customFields.filter(
+    (f) => f.showInPdf !== false && (f.label.trim() || f.value.trim())
+  );
+  for (let i = 0; i < visibleCustomFields.length; i += 2) {
+    const f1 = visibleCustomFields[i];
+    const f2 = visibleCustomFields[i + 1];
+    eventRows.push([
+      pdfSafe(f1.label || "Campo"),
+      pdfSafe(f1.value || "-"),
+      f2 ? pdfSafe(f2.label || "Campo") : "",
+      f2 ? pdfSafe(f2.value || "-") : "",
+    ]);
+  }
+
   autoTable(pdf, {
     startY: y,
     margin: { left: margin, right: margin },
@@ -241,20 +264,20 @@ export async function exportQuoteToPdf(
       lineWidth: 0.25,
     },
     columnStyles: {
-      0: { fontStyle: "bold", fillColor: CREAM, cellWidth: 32 },
-      1: { cellWidth: contentWidth / 2 - 32 },
-      2: { fontStyle: "bold", fillColor: CREAM, cellWidth: 32 },
-      3: { cellWidth: contentWidth / 2 - 32 },
+      0: { fontStyle: "bold", fillColor: CREAM, cellWidth: 34 },
+      1: { cellWidth: contentWidth / 2 - 34 },
+      2: { fontStyle: "bold", fillColor: CREAM, cellWidth: 34 },
+      3: { cellWidth: contentWidth / 2 - 34 },
     },
   });
   y = getFinalY(y + 30) + 7;
 
-  // 3. Propuesta Gastronomica
-  y = drawSectionTitle("2. Propuesta Gastronomica", y);
-
+  // 2. Propuesta Gastronomica / Bloques Personalizados
   const gastronomyRows: Array<[string, string]> = [];
+  let hasCatalogMenu = false;
 
   if (doc.format === "coctel_malon" || doc.menu.cocktail.enabled) {
+    hasCatalogMenu = true;
     const grouped = new Map<string, string[]>();
     for (const itemId of doc.menu.cocktail.selectedItems) {
       const info = COCKTAIL_ITEM_MAP.get(itemId);
@@ -269,6 +292,12 @@ export async function exportQuoteToPdf(
       if (items && items.length > 0) {
         orderedLines.push(`${cat.label}: ${items.join("; ")}.`);
       }
+    }
+    const customCocktail = (doc.menu.cocktail.customItems ?? []).filter((x) =>
+      x.trim()
+    );
+    if (customCocktail.length > 0) {
+      orderedLines.push(`Personalizados: ${customCocktail.join("; ")}.`);
     }
     const summaryHeader =
       doc.menu.cocktail.mode === "fixed_total"
@@ -285,13 +314,20 @@ export async function exportQuoteToPdf(
   }
 
   if (doc.menu.mediterranea) {
+    hasCatalogMenu = true;
     gastronomyRows.push([
       "Estacion Mediterranea",
       pdfSafe(MEDITERRANEA_DESCRIPTION),
     ]);
   }
 
-  if (doc.format !== "coctel_malon") {
+  const showMeatRow =
+    doc.format !== "coctel_malon" &&
+    (doc.format !== "libre" ||
+      doc.menu.selectedCuts.length > 0 ||
+      doc.menu.corderoCount > 0);
+  if (showMeatRow) {
+    hasCatalogMenu = true;
     const meatLabel = doc.menu.meatFixedTotalKg
       ? `${breakdown.meatTotalKg} kg fijos totales`
       : `${doc.menu.meatGramsPerPax} g p/p (${breakdown.meatTotalKg} kg aprox.)`;
@@ -307,20 +343,25 @@ export async function exportQuoteToPdf(
       "A las Brasas",
       pdfSafe(`${meatLabel}: ${cutsText}.${corderoText}`),
     ]);
+  }
 
+  if (doc.format !== "coctel_malon") {
     if (doc.menu.mesonCampestre) {
+      hasCatalogMenu = true;
       gastronomyRows.push([
         "Meson Campestre",
         pdfSafe(MESON_CAMPESTRE_DESCRIPTION),
       ]);
     }
     if (doc.menu.hotSides.length > 0) {
+      hasCatalogMenu = true;
       gastronomyRows.push([
         "Guarniciones Calientes",
         pdfSafe(doc.menu.hotSides.join(" | ")),
       ]);
     }
     if (doc.menu.coldSides.length > 0) {
+      hasCatalogMenu = true;
       gastronomyRows.push([
         "Ensaladas Frias",
         pdfSafe(doc.menu.coldSides.join(" | ")),
@@ -329,6 +370,7 @@ export async function exportQuoteToPdf(
   }
 
   if (doc.menu.desserts.enabled) {
+    hasCatalogMenu = true;
     const dText =
       doc.menu.desserts.selectedItems.length > 0
         ? `${doc.menu.desserts.unitsPerPax} u./PAX - ${doc.menu.desserts.selectedItems.join(", ")}.`
@@ -337,37 +379,47 @@ export async function exportQuoteToPdf(
   }
 
   if (doc.menu.coffeeStation) {
+    hasCatalogMenu = true;
     gastronomyRows.push([
       "Cafeteria",
       "Estacion continua de cafe de grano, te e infusiones.",
     ]);
   }
 
-  const drinksParts: string[] = [];
-  if (doc.menu.drinks.mocktails) {
-    drinksParts.push(MOCKTAILS_DESCRIPTION);
+  const showDrinksRow =
+    doc.format !== "libre" ||
+    doc.menu.drinks.mode !== "cliente" ||
+    doc.menu.drinks.mocktails ||
+    doc.menu.drinks.notes.trim().length > 0;
+  if (showDrinksRow) {
+    hasCatalogMenu = true;
+    const drinksParts: string[] = [];
+    if (doc.menu.drinks.mocktails) {
+      drinksParts.push(MOCKTAILS_DESCRIPTION);
+    }
+    if (doc.menu.drinks.mode === "barra_completa") {
+      drinksParts.push(
+        `Barra Fuego de Patio incluida (destilados: ${
+          doc.menu.drinks.selectedSpirits.length > 0
+            ? doc.menu.drinks.selectedSpirits.join(", ")
+            : "a eleccion"
+        }), cerveza, Ramazzotti, tinto de verano, bebidas y jugos.`
+      );
+    } else if (doc.menu.drinks.mode === "solo_servicio") {
+      drinksParts.push(
+        "Bebestibles proveidos por el cliente. Incluye mobiliario de barra y barman."
+      );
+    } else {
+      drinksParts.push("Bebestibles proveidos por el cliente.");
+    }
+    if (doc.menu.drinks.notes.trim()) {
+      drinksParts.push(doc.menu.drinks.notes.trim());
+    }
+    gastronomyRows.push(["Bebestibles y Barra", pdfSafe(drinksParts.join("\n"))]);
   }
-  if (doc.menu.drinks.mode === "barra_completa") {
-    drinksParts.push(
-      `Barra Fuego de Patio incluida (destilados: ${
-        doc.menu.drinks.selectedSpirits.length > 0
-          ? doc.menu.drinks.selectedSpirits.join(", ")
-          : "a eleccion"
-      }), cerveza, Ramazzotti, tinto de verano, bebidas y jugos.`
-    );
-  } else if (doc.menu.drinks.mode === "solo_servicio") {
-    drinksParts.push(
-      "Bebestibles proveidos por el cliente. Incluye mobiliario de barra y barman."
-    );
-  } else {
-    drinksParts.push("Bebestibles proveidos por el cliente.");
-  }
-  if (doc.menu.drinks.notes) {
-    drinksParts.push(doc.menu.drinks.notes);
-  }
-  gastronomyRows.push(["Bebestibles y Barra", pdfSafe(drinksParts.join("\n"))]);
 
   if (doc.menu.trasnoche.enabled) {
+    hasCatalogMenu = true;
     gastronomyRows.push([
       "Trasnoche / Bajon",
       pdfSafe(
@@ -378,67 +430,205 @@ export async function exportQuoteToPdf(
     ]);
   }
 
-  autoTable(pdf, {
-    startY: y,
-    margin: { left: margin, right: margin },
-    body: gastronomyRows,
-    theme: "grid",
-    styles: {
-      fontSize: 8.2,
-      cellPadding: 2.8,
-      textColor: CHARCOAL,
-      lineColor: LIGHT_BORDER,
-      lineWidth: 0.25,
-      valign: "top",
-    },
-    columnStyles: {
-      0: { fontStyle: "bold", fillColor: CREAM, cellWidth: 42 },
-      1: { cellWidth: contentWidth - 42 },
-    },
-  });
-  y = getFinalY(y + 40) + 7;
+  const visibleSections = doc.customSections.filter(
+    (s) => s.showInPdf !== false && (s.title.trim() || s.content.trim())
+  );
+  for (const sec of visibleSections) {
+    gastronomyRows.push([
+      pdfSafe(sec.title.trim() || "Seccion"),
+      pdfSafe(sec.content.trim() || "-"),
+    ]);
+  }
 
-  // 4. Resumen Economico
-  y = drawSectionTitle("3. Resumen Economico (CLP)", y);
+  if (gastronomyRows.length > 0) {
+    y = drawSectionTitle(
+      `${sectionNum++}. ${hasCatalogMenu ? "Propuesta Gastronomica y Servicio" : "Detalle de Propuesta"}`,
+      y
+    );
+    autoTable(pdf, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      body: gastronomyRows,
+      theme: "grid",
+      styles: {
+        fontSize: 8.2,
+        cellPadding: 2.8,
+        textColor: CHARCOAL,
+        lineColor: LIGHT_BORDER,
+        lineWidth: 0.25,
+        valign: "top",
+      },
+      columnStyles: {
+        0: { fontStyle: "bold", fillColor: CREAM, cellWidth: 42 },
+        1: { cellWidth: contentWidth - 42 },
+      },
+    });
+    y = getFinalY(y + 40) + 7;
+  }
 
-  const econRows = breakdown.lines.map((line) => [
-    pdfSafe(line.label),
-    pdfSafe(line.detail),
-    pdfSafe(`${line.qty} ${line.unitLabel}`),
-    formatClp(line.unitPrice),
-    formatClp(line.subtotal),
-  ]);
+  // 3. Resumen Economico
+  y = drawSectionTitle(`${sectionNum++}. Resumen Economico (CLP)`, y);
 
-  autoTable(pdf, {
-    startY: y,
-    margin: { left: margin, right: margin },
-    head: [["Item / Servicio", "Detalle", "Cant.", "Unit. Ref.", "Subtotal Neto"]],
-    body: econRows,
-    theme: "striped",
-    headStyles: {
-      fillColor: CHARCOAL,
-      textColor: CREAM,
-      fontSize: 8,
-      fontStyle: "bold",
-      cellPadding: 2.6,
-    },
-    styles: {
-      fontSize: 8,
-      cellPadding: 2.5,
-      textColor: CHARCOAL,
-      lineColor: LIGHT_BORDER,
-      lineWidth: 0.2,
-      valign: "top",
-    },
-    alternateRowStyles: { fillColor: [252, 249, 241] },
-    columnStyles: {
-      0: { fontStyle: "bold", cellWidth: 44 },
-      1: { cellWidth: contentWidth - 44 - 22 - 22 - 26 },
-      2: { halign: "center", cellWidth: 22 },
-      3: { halign: "right", cellWidth: 22 },
-      4: { halign: "right", fontStyle: "bold", cellWidth: 26 },
-    },
-  });
+  if (pdfOpts.pricingDisplay === "paquete_cerrado") {
+    const scopeSummary =
+      breakdown.lines.length > 0
+        ? `Incluye ${breakdown.lines.length} partida(s) descritas en esta propuesta (${doc.event.pax} invitados).`
+        : "Sin partidas cargadas.";
+    autoTable(pdf, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [["Propuesta Integral", "Detalle", "Subtotal Neto"]],
+      body: [
+        [
+          pdfSafe(headline),
+          pdfSafe(scopeSummary),
+          formatClp(breakdown.subtotalBeforeDiscounts),
+        ],
+      ],
+      theme: "striped",
+      headStyles: {
+        fillColor: CHARCOAL,
+        textColor: CREAM,
+        fontSize: 8,
+        fontStyle: "bold",
+        cellPadding: 2.6,
+      },
+      styles: {
+        fontSize: 8.5,
+        cellPadding: 3,
+        textColor: CHARCOAL,
+        lineColor: LIGHT_BORDER,
+        lineWidth: 0.2,
+      },
+      columnStyles: {
+        0: { fontStyle: "bold", cellWidth: 54 },
+        1: { cellWidth: contentWidth - 54 - 30 },
+        2: { halign: "right", fontStyle: "bold", cellWidth: 30 },
+      },
+    });
+  } else if (pdfOpts.pricingDisplay === "resumen_categoria") {
+    const order: QuoteLineCategory[] = [
+      "gastronomia",
+      "bebestibles",
+      "montaje",
+      "adicionales",
+      "venue",
+      "logistica",
+      "otros",
+    ];
+    const catRows = order
+      .map((cat) => {
+        const items = breakdown.lines.filter((l) => l.category === cat);
+        if (items.length === 0) return null;
+        return [
+          pdfSafe(LINE_CATEGORY_LABELS[cat]),
+          pdfSafe(`${items.length} item(s): ${items.map((i) => i.label).join(", ")}`),
+          formatClp(breakdown.categoryTotals[cat]),
+        ];
+      })
+      .filter((r): r is [string, string, string] => r !== null);
+
+    autoTable(pdf, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [["Categoria", "Partidas Incluidas", "Subtotal Neto"]],
+      body: catRows.length > 0 ? catRows : [["Sin partidas", "-", "$0"]],
+      theme: "striped",
+      headStyles: {
+        fillColor: CHARCOAL,
+        textColor: CREAM,
+        fontSize: 8,
+        fontStyle: "bold",
+        cellPadding: 2.6,
+      },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.6,
+        textColor: CHARCOAL,
+        lineColor: LIGHT_BORDER,
+        lineWidth: 0.2,
+        valign: "top",
+      },
+      alternateRowStyles: { fillColor: [252, 249, 241] },
+      columnStyles: {
+        0: { fontStyle: "bold", cellWidth: 42 },
+        1: { cellWidth: contentWidth - 42 - 28 },
+        2: { halign: "right", fontStyle: "bold", cellWidth: 28 },
+      },
+    });
+  } else if (!pdfOpts.showUnitPrices) {
+    const econRows = breakdown.lines.map((line) => [
+      pdfSafe(line.label),
+      pdfSafe(line.detail),
+      formatClp(line.subtotal),
+    ]);
+    autoTable(pdf, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [["Item / Servicio", "Detalle", "Subtotal Neto"]],
+      body: econRows.length > 0 ? econRows : [["Sin partidas", "-", "$0"]],
+      theme: "striped",
+      headStyles: {
+        fillColor: CHARCOAL,
+        textColor: CREAM,
+        fontSize: 8,
+        fontStyle: "bold",
+        cellPadding: 2.6,
+      },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.5,
+        textColor: CHARCOAL,
+        lineColor: LIGHT_BORDER,
+        lineWidth: 0.2,
+        valign: "top",
+      },
+      alternateRowStyles: { fillColor: [252, 249, 241] },
+      columnStyles: {
+        0: { fontStyle: "bold", cellWidth: 48 },
+        1: { cellWidth: contentWidth - 48 - 28 },
+        2: { halign: "right", fontStyle: "bold", cellWidth: 28 },
+      },
+    });
+  } else {
+    const econRows = breakdown.lines.map((line) => [
+      pdfSafe(line.label),
+      pdfSafe(line.detail),
+      pdfSafe(`${line.qty} ${line.unitLabel}`),
+      line.unitLabel === "%" ? "-" : formatClp(line.unitPrice),
+      formatClp(line.subtotal),
+    ]);
+    autoTable(pdf, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [["Item / Servicio", "Detalle", "Cant.", "Unit. Ref.", "Subtotal Neto"]],
+      body: econRows.length > 0 ? econRows : [["Sin partidas", "-", "-", "-", "$0"]],
+      theme: "striped",
+      headStyles: {
+        fillColor: CHARCOAL,
+        textColor: CREAM,
+        fontSize: 8,
+        fontStyle: "bold",
+        cellPadding: 2.6,
+      },
+      styles: {
+        fontSize: 8,
+        cellPadding: 2.5,
+        textColor: CHARCOAL,
+        lineColor: LIGHT_BORDER,
+        lineWidth: 0.2,
+        valign: "top",
+      },
+      alternateRowStyles: { fillColor: [252, 249, 241] },
+      columnStyles: {
+        0: { fontStyle: "bold", cellWidth: 44 },
+        1: { cellWidth: contentWidth - 44 - 22 - 22 - 26 },
+        2: { halign: "center", cellWidth: 22 },
+        3: { halign: "right", cellWidth: 22 },
+        4: { halign: "right", fontStyle: "bold", cellWidth: 26 },
+      },
+    });
+  }
   y = getFinalY(y + 30) + 4;
 
   // Totals box
@@ -524,44 +714,57 @@ export async function exportQuoteToPdf(
     y += 4;
   }
 
-  // 5. Logistica y Alcance
-  y = drawSectionTitle("4. Logistica, Equipo Humano y Alcance", y);
-  autoTable(pdf, {
-    startY: y,
-    margin: { left: margin, right: margin },
-    head: [["El Servicio Incluye", "No Incluye"]],
-    body: [
-      [
-        pdfSafe(breakdown.includedList.map((i) => `- ${i}`).join("\n")),
-        pdfSafe(breakdown.notIncludedList.map((i) => `- ${i}`).join("\n")),
+  // 4. Logistica y Alcance (only when non-empty)
+  if (breakdown.includedList.length > 0 || breakdown.notIncludedList.length > 0) {
+    y = drawSectionTitle(`${sectionNum++}. Logistica, Equipo Humano y Alcance`, y);
+    autoTable(pdf, {
+      startY: y,
+      margin: { left: margin, right: margin },
+      head: [["El Servicio Incluye", "No Incluye"]],
+      body: [
+        [
+          pdfSafe(
+            breakdown.includedList.length > 0
+              ? breakdown.includedList.map((i) => `- ${i}`).join("\n")
+              : "-"
+          ),
+          pdfSafe(
+            breakdown.notIncludedList.length > 0
+              ? breakdown.notIncludedList.map((i) => `- ${i}`).join("\n")
+              : "-"
+          ),
+        ],
       ],
-    ],
-    theme: "grid",
-    headStyles: {
-      fillColor: CREAM,
-      textColor: CHARCOAL,
-      fontSize: 8.5,
-      fontStyle: "bold",
-      lineColor: LIGHT_BORDER,
-      lineWidth: 0.25,
-    },
-    styles: {
-      fontSize: 8,
-      cellPadding: 3,
-      textColor: CHARCOAL,
-      lineColor: LIGHT_BORDER,
-      lineWidth: 0.25,
-      valign: "top",
-    },
-    columnStyles: {
-      0: { cellWidth: contentWidth * 0.58 },
-      1: { cellWidth: contentWidth * 0.42 },
-    },
-  });
-  y = getFinalY(y + 28) + 7;
+      theme: "grid",
+      headStyles: {
+        fillColor: CREAM,
+        textColor: CHARCOAL,
+        fontSize: 8.5,
+        fontStyle: "bold",
+        lineColor: LIGHT_BORDER,
+        lineWidth: 0.25,
+      },
+      styles: {
+        fontSize: 8,
+        cellPadding: 3,
+        textColor: CHARCOAL,
+        lineColor: LIGHT_BORDER,
+        lineWidth: 0.25,
+        valign: "top",
+      },
+      columnStyles: {
+        0: { cellWidth: contentWidth * 0.58 },
+        1: { cellWidth: contentWidth * 0.42 },
+      },
+    });
+    y = getFinalY(y + 28) + 7;
+  }
 
-  // 6. Plan de Pagos y Condiciones
-  y = drawSectionTitle("5. Plan de Pagos y Condiciones Comerciales", y);
+  // 5. Plan de Pagos y Condiciones
+  y = drawSectionTitle(
+    `${sectionNum++}. Plan de Pagos${pdfOpts.showTerms ? " y Condiciones Comerciales" : ""}`,
+    y
+  );
   autoTable(pdf, {
     startY: y,
     margin: { left: margin, right: margin },
@@ -599,23 +802,31 @@ export async function exportQuoteToPdf(
   });
   y = getFinalY(y + 24) + 5;
 
-  const terms = [...STANDARD_COMMERCIAL_TERMS];
-  if (doc.commercial.customTermsNotes.trim()) {
-    terms.push(`Notas adicionales: ${doc.commercial.customTermsNotes.trim()}`);
-  }
-  if (doc.event.notes.trim()) {
-    terms.push(`Observaciones del evento: ${doc.event.notes.trim()}`);
-  }
+  if (pdfOpts.showTerms) {
+    const disabled = new Set(doc.commercial.disabledStandardTerms ?? []);
+    const terms = STANDARD_COMMERCIAL_TERMS.filter((_, idx) => !disabled.has(idx));
+    for (const c of doc.commercial.customClauses ?? []) {
+      if (c.trim()) terms.push(c.trim());
+    }
+    if (doc.commercial.customTermsNotes.trim()) {
+      terms.push(`Notas adicionales: ${doc.commercial.customTermsNotes.trim()}`);
+    }
+    if (doc.event.notes.trim()) {
+      terms.push(`Observaciones del evento: ${doc.event.notes.trim()}`);
+    }
 
-  y = ensureSpace(y, 28);
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(7.4);
-  pdf.setTextColor(...MUTED);
-  for (const clause of terms) {
-    const wrapped = pdf.splitTextToSize(pdfSafe(`- ${clause}`), contentWidth);
-    y = ensureSpace(y, wrapped.length * 3.4 + 1.5);
-    pdf.text(wrapped, margin, y);
-    y += wrapped.length * 3.4 + 1.2;
+    if (terms.length > 0) {
+      y = ensureSpace(y, 28);
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(7.4);
+      pdf.setTextColor(...MUTED);
+      for (const clause of terms) {
+        const wrapped = pdf.splitTextToSize(pdfSafe(`- ${clause}`), contentWidth);
+        y = ensureSpace(y, wrapped.length * 3.4 + 1.5);
+        pdf.text(wrapped, margin, y);
+        y += wrapped.length * 3.4 + 1.2;
+      }
+    }
   }
 
   // Footer on every page

@@ -20,6 +20,7 @@ import {
   IconChevronDown,
   IconMinus,
   IconPlus,
+  IconRotateCcw,
   IconTrash,
 } from "./Icons";
 
@@ -27,6 +28,7 @@ interface ExtrasTabProps {
   doc: QuoteDocumentV1;
   breakdown: QuoteBreakdown;
   onChange: (updater: (prev: QuoteDocumentV1) => QuoteDocumentV1) => void;
+  onJumpToCustom: () => void;
 }
 
 const STAFF_ROLES = [
@@ -39,7 +41,12 @@ const STAFF_ROLES = [
   { key: "encargadoSalon", label: "Encargado de salón" },
 ] as const;
 
-export default function ExtrasTab({ doc, breakdown, onChange }: ExtrasTabProps) {
+export default function ExtrasTab({
+  doc,
+  breakdown,
+  onChange,
+  onJumpToCustom,
+}: ExtrasTabProps) {
   const [openGroups, setOpenGroups] = useState<ExtraGroupId[]>([
     "barra",
     "infraestructura",
@@ -51,16 +58,38 @@ export default function ExtrasTab({ doc, breakdown, onChange }: ExtrasTabProps) 
   const activeVenue =
     VENUES_CATALOG.find((v) => v.id === doc.venue.venueId) ?? VENUES_CATALOG[0];
 
-  const getExtraQty = (id: string) =>
-    doc.extras.find((e) => e.id === id)?.qty ?? 0;
+  const getExtraEntry = (id: string) =>
+    doc.extras.find((e) => e.id === id);
+
+  const getExtraQty = (id: string) => getExtraEntry(id)?.qty ?? 0;
 
   const setExtraQty = (id: string, nextQty: number) => {
     const qty = Math.max(0, Math.min(99, Math.round(nextQty)));
     onChange((prev) => {
+      const existing = prev.extras.find((e) => e.id === id);
       const others = prev.extras.filter((e) => e.id !== id);
       if (qty === 0) return { ...prev, extras: others };
-      return { ...prev, extras: [...others, { id, qty }] };
+      return {
+        ...prev,
+        extras: [
+          ...others,
+          existing ? { ...existing, qty } : { id, qty },
+        ],
+      };
     });
+  };
+
+  const setExtraCustomPrice = (id: string, customUnitPrice: number | undefined) => {
+    onChange((prev) => ({
+      ...prev,
+      extras: prev.extras.map((e) => {
+        if (e.id !== id) return e;
+        if (customUnitPrice === undefined) {
+          return { id: e.id, qty: e.qty };
+        }
+        return { ...e, customUnitPrice: Math.max(0, Math.round(customUnitPrice)) };
+      }),
+    }));
   };
 
   const toggleGroup = (groupId: ExtraGroupId) => {
@@ -81,10 +110,14 @@ export default function ExtrasTab({ doc, breakdown, onChange }: ExtrasTabProps) 
       customItems: [
         ...prev.customItems,
         {
-          id: `c-${Date.now()}`,
+          id: `c-${Date.now().toString(36)}`,
           name,
+          category: "adicionales",
+          billingMode: "fixed",
           qty,
+          unitLabel: "u.",
           unitPrice,
+          enabled: true,
         },
       ],
     }));
@@ -247,7 +280,7 @@ export default function ExtrasTab({ doc, breakdown, onChange }: ExtrasTabProps) 
               Servicios Adicionales (Tarifario Oficial)
             </h2>
             <p className="mt-0.5 text-xs text-brand-charcoal/65">
-              Solo los ítems con cantidad &gt; 0 se guardan en el JSON exportado.
+              Puedes editar el precio unitario de cualquier adicional seleccionado.
             </p>
           </div>
           <span className="cotizador-tabular rounded-full bg-brand-cream px-3 py-1 text-xs font-bold text-brand-charcoal">
@@ -259,10 +292,15 @@ export default function ExtrasTab({ doc, breakdown, onChange }: ExtrasTabProps) 
           {EXTRA_GROUPS.map((group) => {
             const items = EXTRAS_CATALOG.filter((e) => e.group === group.id);
             const open = openGroups.includes(group.id);
-            const groupTotal = items.reduce(
-              (acc, item) => acc + item.unitPrice * getExtraQty(item.id),
-              0
-            );
+            const groupTotal = items.reduce((acc, item) => {
+              const entry = getExtraEntry(item.id);
+              if (!entry || entry.qty <= 0) return acc;
+              const price =
+                entry.customUnitPrice !== undefined
+                  ? entry.customUnitPrice
+                  : item.unitPrice;
+              return acc + price * entry.qty;
+            }, 0);
             const activeCount = items.reduce(
               (acc, item) => acc + (getExtraQty(item.id) > 0 ? 1 : 0),
               0
@@ -308,47 +346,92 @@ export default function ExtrasTab({ doc, breakdown, onChange }: ExtrasTabProps) 
                 {open && (
                   <div className="divide-y divide-brand-charcoal/8 bg-white">
                     {items.map((item) => {
-                      const qty = getExtraQty(item.id);
+                      const entry = getExtraEntry(item.id);
+                      const qty = entry?.qty ?? 0;
+                      const effectivePrice =
+                        entry?.customUnitPrice !== undefined
+                          ? entry.customUnitPrice
+                          : item.unitPrice;
                       return (
                         <div
                           key={item.id}
-                          className={`flex items-center justify-between gap-3 px-3.5 py-3 ${
+                          className={`space-y-2 px-3.5 py-3 ${
                             qty > 0 ? "bg-brand-cream/30" : ""
                           }`}
                         >
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-bold text-brand-charcoal sm:text-sm">
-                              {item.name}
-                            </p>
-                            <p className="mt-0.5 text-[11px] leading-snug text-brand-charcoal/65">
-                              {item.detail}
-                            </p>
-                            <p className="cotizador-tabular mt-1 text-xs font-bold text-brand-charcoal/85">
-                              {formatClp(item.unitPrice)} / {item.unitLabel}
-                            </p>
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-bold text-brand-charcoal sm:text-sm">
+                                {item.name}
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-snug text-brand-charcoal/65">
+                                {item.detail}
+                              </p>
+                              <p className="cotizador-tabular mt-1 text-xs font-bold text-brand-charcoal/85">
+                                {formatClp(effectivePrice)} / {item.unitLabel}
+                                {entry?.customUnitPrice !== undefined && (
+                                  <span className="ml-1.5 rounded bg-brand-gold/30 px-1.5 py-0.5 text-[10px]">
+                                    Editado
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setExtraQty(item.id, qty - 1)}
+                                disabled={qty === 0}
+                                aria-label={`Quitar ${item.name}`}
+                                className="flex size-9 items-center justify-center rounded-lg border border-brand-charcoal/20 bg-white disabled:opacity-35"
+                              >
+                                <IconMinus />
+                              </button>
+                              <span className="cotizador-tabular w-7 text-center text-sm font-extrabold">
+                                {qty}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setExtraQty(item.id, qty + 1)}
+                                aria-label={`Agregar ${item.name}`}
+                                className="flex size-9 items-center justify-center rounded-lg border border-brand-gold bg-brand-gold/25 text-brand-charcoal"
+                              >
+                                <IconPlus />
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setExtraQty(item.id, qty - 1)}
-                              disabled={qty === 0}
-                              aria-label={`Quitar ${item.name}`}
-                              className="flex size-9 items-center justify-center rounded-lg border border-brand-charcoal/20 bg-white disabled:opacity-35"
-                            >
-                              <IconMinus />
-                            </button>
-                            <span className="cotizador-tabular w-7 text-center text-sm font-extrabold">
-                              {qty}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setExtraQty(item.id, qty + 1)}
-                              aria-label={`Agregar ${item.name}`}
-                              className="flex size-9 items-center justify-center rounded-lg border border-brand-gold bg-brand-gold/25 text-brand-charcoal"
-                            >
-                              <IconPlus />
-                            </button>
-                          </div>
+
+                          {qty > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <span className="text-[11px] font-semibold text-brand-charcoal/65">
+                                Precio unitario:
+                              </span>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={0}
+                                step={5000}
+                                value={effectivePrice}
+                                onChange={(e) =>
+                                  setExtraCustomPrice(
+                                    item.id,
+                                    Math.max(0, Math.round(Number(e.target.value) || 0))
+                                  )
+                                }
+                                aria-label={`Precio personalizado ${item.name}`}
+                                className="cotizador-tabular min-h-8 w-28 rounded-lg border border-brand-charcoal/20 bg-white px-2 text-right text-xs font-bold"
+                              />
+                              {entry?.customUnitPrice !== undefined && (
+                                <button
+                                  type="button"
+                                  onClick={() => setExtraCustomPrice(item.id, undefined)}
+                                  className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-brand-charcoal/15 bg-white px-2 text-[11px] font-semibold text-brand-charcoal/75 hover:bg-brand-cream"
+                                >
+                                  <IconRotateCcw className="size-3" />
+                                  <span>Tarifario ({formatClp(item.unitPrice)})</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -360,13 +443,22 @@ export default function ExtrasTab({ doc, breakdown, onChange }: ExtrasTabProps) 
         </div>
       </section>
 
-      {/* Ítems personalizados */}
+      {/* Ítems personalizados (alta rápida) */}
       <section className="rounded-2xl border border-brand-charcoal/10 bg-white p-4 shadow-sm sm:p-5">
-        <h2 className="ctz-heading mb-1 font-bold text-brand-charcoal">
-          Ítems Personalizados
-        </h2>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="ctz-heading font-bold text-brand-charcoal">
+            Ítems Personalizados (Alta rápida)
+          </h2>
+          <button
+            type="button"
+            onClick={onJumpToCustom}
+            className="text-xs font-bold text-brand-charcoal underline underline-offset-4 hover:text-brand-ochre"
+          >
+            Editar partidas avanzadas en A medida →
+          </button>
+        </div>
         <p className="mb-3 text-xs text-brand-charcoal/65">
-          Agrega extras fuera del catálogo (ej. Generador 7.8 kW, 70 kg Hielo en escama, decoración especial).
+          Agrega extras fuera del catálogo (ej. Generador 7.8 kW, 70 kg Hielo en escama).
         </p>
 
         {doc.customItems.length > 0 && (
@@ -379,10 +471,18 @@ export default function ExtrasTab({ doc, breakdown, onChange }: ExtrasTabProps) 
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xs font-bold text-brand-charcoal sm:text-sm">
                     {item.name}
+                    {item.enabled === false && (
+                      <span className="ml-2 rounded bg-gray-200 px-1.5 py-0.5 text-[10px]">
+                        Desactivada
+                      </span>
+                    )}
                   </p>
                   <p className="cotizador-tabular text-[11px] text-brand-charcoal/70">
-                    {item.qty} × {formatClp(item.unitPrice)} ={" "}
-                    <strong>{formatClp(item.qty * item.unitPrice)}</strong>
+                    {item.billingMode === "percent"
+                      ? `${item.unitPrice}% del subtotal`
+                      : item.billingMode === "per_pax"
+                      ? `${doc.event.pax} PAX × ${formatClp(item.unitPrice)}`
+                      : `${item.qty} ${item.unitLabel || "u."} × ${formatClp(item.unitPrice)}`}
                   </p>
                 </div>
                 <button

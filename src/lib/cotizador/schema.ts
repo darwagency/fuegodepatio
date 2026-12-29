@@ -3,18 +3,24 @@ import {
   APP_ID,
   clonePricing,
   createBlankQuote,
+  DEFAULT_PDF_OPTIONS,
   EXTRAS_MAP,
   QUOTE_PRESETS,
   SCHEMA_VERSION,
   VENUES_CATALOG,
 } from "./catalog";
 import type {
+  CustomField,
+  CustomItemBillingMode,
+  CustomSection,
   DrinksMode,
   EventType,
+  PdfDisplayMode,
   PricingConfig,
   QuoteBreakdown,
   QuoteDocumentV1,
   QuoteFormat,
+  QuoteLineCategory,
   QuoteStatus,
   SalesChannel,
   TablewareMode,
@@ -22,6 +28,7 @@ import type {
 } from "./types";
 
 const VALID_FORMATS: QuoteFormat[] = [
+  "libre",
   "piqueo_parrilla",
   "buffet_asador",
   "coctel_malon",
@@ -43,6 +50,25 @@ const VALID_ZONES: TravelZone[] = [
   "personalizado",
 ];
 const VALID_STATUS: QuoteStatus[] = ["borrador", "enviada", "aprobada"];
+const VALID_CATEGORIES: QuoteLineCategory[] = [
+  "gastronomia",
+  "bebestibles",
+  "montaje",
+  "adicionales",
+  "venue",
+  "logistica",
+  "otros",
+];
+const VALID_BILLING_MODES: CustomItemBillingMode[] = [
+  "fixed",
+  "per_pax",
+  "percent",
+];
+const VALID_PDF_MODES: PdfDisplayMode[] = [
+  "detallado",
+  "resumen_categoria",
+  "paquete_cerrado",
+];
 
 export function formatClp(value: number): string {
   const num = Math.round(Number.isFinite(value) ? value : 0);
@@ -66,10 +92,7 @@ export function formatDateEs(dateStr: string): string {
 }
 
 export function createDefaultQuote(presetId?: string): QuoteDocumentV1 {
-  if (!presetId) {
-    return QUOTE_PRESETS[0].build();
-  }
-  if (presetId === "blank") {
+  if (!presetId || presetId === "blank") {
     return createBlankQuote();
   }
   const found = QUOTE_PRESETS.find((p) => p.id === presetId);
@@ -118,13 +141,38 @@ export function normalizeForExport(doc: QuoteDocumentV1): QuoteDocumentV1 {
     });
 
   const cleanCustomItems = doc.customItems
-    .filter((c) => c.name.trim().length > 0 && c.qty > 0)
+    .filter((c) => c.name.trim().length > 0)
     .map((c) => ({
       id: c.id,
       name: c.name.trim(),
       ...(c.detail?.trim() ? { detail: c.detail.trim() } : {}),
-      qty: Number(c.qty),
-      unitPrice: Math.max(0, Math.round(c.unitPrice)),
+      category: c.category || "adicionales",
+      billingMode: c.billingMode || "fixed",
+      qty: c.billingMode === "fixed" ? Math.max(0, Number(c.qty) || 0) : 1,
+      ...(c.unitLabel?.trim() ? { unitLabel: c.unitLabel.trim() } : {}),
+      unitPrice:
+        c.billingMode === "percent"
+          ? Math.max(0, Number(c.unitPrice) || 0)
+          : Math.max(0, Math.round(c.unitPrice || 0)),
+      enabled: c.enabled !== false,
+    }));
+
+  const cleanCustomFields: CustomField[] = doc.event.customFields
+    .filter((f) => f.label.trim().length > 0 || f.value.trim().length > 0)
+    .map((f) => ({
+      id: f.id,
+      label: f.label.trim(),
+      value: f.value.trim(),
+      showInPdf: f.showInPdf !== false,
+    }));
+
+  const cleanCustomSections: CustomSection[] = doc.customSections
+    .filter((s) => s.title.trim().length > 0 || s.content.trim().length > 0)
+    .map((s) => ({
+      id: s.id,
+      title: s.title.trim(),
+      content: s.content.trim(),
+      showInPdf: s.showInPdf !== false,
     }));
 
   return {
@@ -150,6 +198,7 @@ export function normalizeForExport(doc: QuoteDocumentV1): QuoteDocumentV1 {
       season: doc.event.season.trim() || "2026 - 2027",
       notes: doc.event.notes.trim(),
       pax: Math.max(1, Math.round(doc.event.pax || 1)),
+      customFields: cleanCustomFields,
     },
     format: doc.format,
     pricing: doc.pricing,
@@ -169,6 +218,9 @@ export function normalizeForExport(doc: QuoteDocumentV1): QuoteDocumentV1 {
           Math.round(doc.menu.cocktail.fixedTotalBocados || 0)
         ),
         selectedItems: Array.from(new Set(doc.menu.cocktail.selectedItems)),
+        customItems: Array.from(
+          new Set((doc.menu.cocktail.customItems ?? []).map((x) => x.trim()).filter(Boolean))
+        ),
       },
       desserts: {
         ...doc.menu.desserts,
@@ -188,6 +240,12 @@ export function normalizeForExport(doc: QuoteDocumentV1): QuoteDocumentV1 {
     staffing: doc.staffing,
     extras: sparseExtras,
     customItems: cleanCustomItems,
+    customSections: cleanCustomSections,
+    scope: {
+      mode: doc.scope.mode === "custom_only" ? "custom_only" : "auto_plus_custom",
+      customIncluded: doc.scope.customIncluded.map((s) => s.trim()).filter(Boolean),
+      customNotIncluded: doc.scope.customNotIncluded.map((s) => s.trim()).filter(Boolean),
+    },
     venue: doc.venue,
     logistics: {
       ...doc.logistics,
@@ -201,6 +259,18 @@ export function normalizeForExport(doc: QuoteDocumentV1): QuoteDocumentV1 {
       manualAdjustmentReason: doc.commercial.manualAdjustmentReason.trim(),
       validityDays: Math.max(1, Math.round(doc.commercial.validityDays || 30)),
       customTermsNotes: doc.commercial.customTermsNotes.trim(),
+      disabledStandardTerms: Array.from(new Set(doc.commercial.disabledStandardTerms)).sort(
+        (a, b) => a - b
+      ),
+      customClauses: doc.commercial.customClauses.map((s) => s.trim()).filter(Boolean),
+      pdfOptions: {
+        headerLabel:
+          doc.commercial.pdfOptions.headerLabel.trim() ||
+          DEFAULT_PDF_OPTIONS.headerLabel,
+        pricingDisplay: doc.commercial.pdfOptions.pricingDisplay,
+        showUnitPrices: doc.commercial.pdfOptions.showUnitPrices !== false,
+        showTerms: doc.commercial.pdfOptions.showTerms !== false,
+      },
     },
     snapshot: {
       neto: breakdown.neto,
@@ -237,7 +307,11 @@ function bool(v: unknown, fallback = false): boolean {
 
 function strArr(v: unknown, fallback: string[] = []): string[] {
   if (!Array.isArray(v)) return fallback;
-  return Array.from(new Set(v.filter((x): x is string => typeof x === "string" && x.trim().length > 0)));
+  return Array.from(
+    new Set(
+      v.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    )
+  );
 }
 
 function pickEnum<T extends string>(v: unknown, valid: readonly T[], fallback: T): T {
@@ -266,7 +340,10 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
   }
 
   if (!isRecord(parsed)) {
-    return { ok: false, error: "El JSON debe ser un objeto con los datos de la cotización." };
+    return {
+      ok: false,
+      error: "El JSON debe ser un objeto con los datos de la cotización.",
+    };
   }
 
   const warnings: string[] = [];
@@ -279,11 +356,17 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
   if (!isRecord(parsed.event) && parsed.format === undefined) {
     return {
       ok: false,
-      error: "Faltan las secciones principales ('event' y 'format'). Asegúrate de pegar una plantilla JSON válida.",
+      error:
+        "Faltan las secciones principales ('event' y 'format'). Asegúrate de pegar una plantilla JSON válida.",
     };
   }
 
-  if (parsed.schemaVersion && parsed.schemaVersion !== SCHEMA_VERSION) {
+  // Silently accept v1.0.0 and v1.1.0; warn only for unknown versions
+  if (
+    parsed.schemaVersion &&
+    parsed.schemaVersion !== "1.0.0" &&
+    parsed.schemaVersion !== SCHEMA_VERSION
+  ) {
     warnings.push(
       `Versión de esquema distinta (${String(parsed.schemaVersion)} → ${SCHEMA_VERSION}). Se normalizó al formato actual.`
     );
@@ -302,9 +385,11 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
   const rawDrinks = isRecord(rawMenu.drinks) ? rawMenu.drinks : {};
   const rawTrasnoche = isRecord(rawMenu.trasnoche) ? rawMenu.trasnoche : {};
   const rawStaff = isRecord(parsed.staffing) ? parsed.staffing : {};
+  const rawScope = isRecord(parsed.scope) ? parsed.scope : {};
   const rawVenue = isRecord(parsed.venue) ? parsed.venue : {};
   const rawLogistics = isRecord(parsed.logistics) ? parsed.logistics : {};
   const rawCommercial = isRecord(parsed.commercial) ? parsed.commercial : {};
+  const rawPdfOptions = isRecord(rawCommercial.pdfOptions) ? rawCommercial.pdfOptions : {};
 
   // Validate scaleTiers
   let scaleTiers = defPricing.scaleTiers;
@@ -322,6 +407,7 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
 
   const pricing: PricingConfig = {
     basePricePerPax: {
+      libre: Math.round(num(rawBasePrices.libre, 0, 0)),
       piqueo_parrilla: Math.round(num(rawBasePrices.piqueo_parrilla, defPricing.basePricePerPax.piqueo_parrilla, 0)),
       buffet_asador: Math.round(num(rawBasePrices.buffet_asador, defPricing.basePricePerPax.buffet_asador, 0)),
       coctel_malon: Math.round(num(rawBasePrices.coctel_malon, defPricing.basePricePerPax.coctel_malon, 0)),
@@ -364,22 +450,69 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
     }
   }
 
-  // Custom items
+  // Custom items (silently upgrade v1.0.0 shape)
   const customItems: QuoteDocumentV1["customItems"] = [];
   if (Array.isArray(parsed.customItems)) {
     parsed.customItems.forEach((item, idx) => {
       if (!isRecord(item)) return;
-      const name = str(item.name).trim();
-      if (!name) return;
+      const name = str(item.name);
+      if (!name.trim() && num(item.unitPrice, 0, 0) === 0) return;
+      const billingMode = pickEnum(item.billingMode, VALID_BILLING_MODES, "fixed");
       customItems.push({
         id: str(item.id, `custom-${idx + 1}`),
         name,
-        ...(str(item.detail).trim() ? { detail: str(item.detail).trim() } : {}),
+        ...(str(item.detail).trim() ? { detail: str(item.detail) } : {}),
+        category: pickEnum(item.category, VALID_CATEGORIES, "adicionales"),
+        billingMode,
         qty: num(item.qty, 1, 0, 10000),
-        unitPrice: Math.round(num(item.unitPrice, 0, 0)),
+        ...(str(item.unitLabel).trim() ? { unitLabel: str(item.unitLabel) } : {}),
+        unitPrice:
+          billingMode === "percent"
+            ? num(item.unitPrice, 0, 0, 500)
+            : Math.round(num(item.unitPrice, 0, 0)),
+        enabled: bool(item.enabled, true),
       });
     });
   }
+
+  // Custom fields
+  const customFields: CustomField[] = [];
+  if (Array.isArray(rawEvent.customFields)) {
+    rawEvent.customFields.forEach((f, idx) => {
+      if (!isRecord(f)) return;
+      customFields.push({
+        id: str(f.id, `cf-${idx + 1}`),
+        label: str(f.label),
+        value: str(f.value),
+        showInPdf: bool(f.showInPdf, true),
+      });
+    });
+  }
+
+  // Custom sections
+  const customSections: CustomSection[] = [];
+  if (Array.isArray(parsed.customSections)) {
+    parsed.customSections.forEach((s, idx) => {
+      if (!isRecord(s)) return;
+      customSections.push({
+        id: str(s.id, `cs-${idx + 1}`),
+        title: str(s.title),
+        content: str(s.content),
+        showInPdf: bool(s.showInPdf, true),
+      });
+    });
+  }
+
+  // Disabled standard terms
+  const disabledStandardTerms = Array.isArray(rawCommercial.disabledStandardTerms)
+    ? Array.from(
+        new Set(
+          rawCommercial.disabledStandardTerms
+            .map((x) => Number(x))
+            .filter((n) => Number.isInteger(n) && n >= 0 && n < 50)
+        )
+      )
+    : [];
 
   // Venue
   const venueIdRaw = str(rawVenue.venueId, "none");
@@ -418,18 +551,19 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
     event: {
       clientName: str(rawEvent.clientName),
       eventTitle: str(rawEvent.eventTitle),
-      eventType: pickEnum(rawEvent.eventType, VALID_EVENT_TYPES, "matrimonio"),
+      eventType: pickEnum(rawEvent.eventType, VALID_EVENT_TYPES, "otro"),
       date: str(rawEvent.date, base.event.date),
       timeRange: str(rawEvent.timeRange, "Por confirmar"),
-      location: str(rawEvent.location, "Concepción"),
-      pax: Math.max(1, Math.round(num(rawEvent.pax, 70, 1, 5000))),
+      location: str(rawEvent.location, ""),
+      pax: Math.max(1, Math.round(num(rawEvent.pax, 50, 1, 5000))),
       contactPhone: str(rawEvent.contactPhone),
       contactEmail: str(rawEvent.contactEmail),
       channel: pickEnum(rawEvent.channel, VALID_CHANNELS, "directo"),
       season: str(rawEvent.season, "2026 - 2027"),
       notes: str(rawEvent.notes),
+      customFields,
     },
-    format: pickEnum(parsed.format, VALID_FORMATS, "piqueo_parrilla"),
+    format: pickEnum(parsed.format, VALID_FORMATS, "libre"),
     pricing,
     menu: {
       meatGramsPerPax: Math.round(num(rawMenu.meatGramsPerPax, 450, 0, 2000)),
@@ -437,14 +571,15 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
         rawMenu.meatFixedTotalKg === null || rawMenu.meatFixedTotalKg === undefined
           ? null
           : num(rawMenu.meatFixedTotalKg, 0, 0, 5000),
-      selectedCuts: strArr(rawMenu.selectedCuts, base.menu.selectedCuts),
+      selectedCuts: strArr(rawMenu.selectedCuts),
       corderoCount: Math.round(num(rawMenu.corderoCount, 0, 0, 50)),
       cocktail: {
-        enabled: bool(rawCocktail.enabled, true),
+        enabled: bool(rawCocktail.enabled, false),
         mode: rawCocktail.mode === "fixed_total" ? "fixed_total" : "per_pax",
         bocadosPerPax: Math.round(num(rawCocktail.bocadosPerPax, 6, 0, 50)),
-        fixedTotalBocados: Math.round(num(rawCocktail.fixedTotalBocados, 420, 0, 50000)),
+        fixedTotalBocados: Math.round(num(rawCocktail.fixedTotalBocados, 300, 0, 50000)),
         selectedItems: strArr(rawCocktail.selectedItems),
+        customItems: strArr(rawCocktail.customItems),
       },
       mediterranea: bool(rawMenu.mediterranea, false),
       hotSides: strArr(rawMenu.hotSides),
@@ -471,16 +606,22 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
     },
     staffing: {
       autoCalculate: bool(rawStaff.autoCalculate, true),
-      chefAsador: Math.round(num(rawStaff.chefAsador, 1, 0, 50)),
-      cocineros: Math.round(num(rawStaff.cocineros, 3, 0, 100)),
-      copero: Math.round(num(rawStaff.copero, 1, 0, 50)),
-      garzones: Math.round(num(rawStaff.garzones, 4, 0, 100)),
+      chefAsador: Math.round(num(rawStaff.chefAsador, 0, 0, 50)),
+      cocineros: Math.round(num(rawStaff.cocineros, 0, 0, 100)),
+      copero: Math.round(num(rawStaff.copero, 0, 0, 50)),
+      garzones: Math.round(num(rawStaff.garzones, 0, 0, 100)),
       barman: Math.round(num(rawStaff.barman, 0, 0, 50)),
       ayudanteBarman: Math.round(num(rawStaff.ayudanteBarman, 0, 0, 50)),
       encargadoSalon: Math.round(num(rawStaff.encargadoSalon, 0, 0, 20)),
     },
     extras,
     customItems,
+    customSections,
+    scope: {
+      mode: rawScope.mode === "custom_only" ? "custom_only" : "auto_plus_custom",
+      customIncluded: strArr(rawScope.customIncluded),
+      customNotIncluded: strArr(rawScope.customNotIncluded),
+    },
     venue: {
       venueId: matchedVenue.id,
       optionId: validOption,
@@ -505,6 +646,24 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
       validityDays: Math.round(num(rawCommercial.validityDays, 30, 1, 365)),
       paymentSchedule,
       customTermsNotes: str(rawCommercial.customTermsNotes),
+      disabledStandardTerms,
+      customClauses: strArr(rawCommercial.customClauses),
+      pdfOptions: {
+        headerLabel: str(
+          rawPdfOptions.headerLabel,
+          DEFAULT_PDF_OPTIONS.headerLabel
+        ),
+        pricingDisplay: pickEnum(
+          rawPdfOptions.pricingDisplay,
+          VALID_PDF_MODES,
+          DEFAULT_PDF_OPTIONS.pricingDisplay
+        ),
+        showUnitPrices: bool(
+          rawPdfOptions.showUnitPrices,
+          DEFAULT_PDF_OPTIONS.showUnitPrices
+        ),
+        showTerms: bool(rawPdfOptions.showTerms, DEFAULT_PDF_OPTIONS.showTerms),
+      },
     },
   };
 
@@ -517,14 +676,26 @@ export function buildWhatsAppSummary(
 ): string {
   const title = doc.event.eventTitle || doc.event.clientName || doc.meta.quoteId;
   const lines: string[] = [
-    `*COTIZACIÓN FUEGO DE PATIO* (${doc.meta.quoteId} · v${doc.meta.version})`,
+    `*${doc.commercial.pdfOptions.headerLabel || "COTIZACIÓN FUEGO DE PATIO"}* (${doc.meta.quoteId} · v${doc.meta.version})`,
     `Evento: ${title}`,
     `Fecha: ${formatDateEs(doc.event.date)} · Lugar: ${doc.event.location || "Por confirmar"}`,
     `Invitados: ${doc.event.pax} PAX`,
-    "",
-    "*Resumen económico:*",
-    ...breakdown.lines.map((l) => `• ${l.label}: ${formatClp(l.subtotal)}`),
   ];
+
+  const visibleFields = doc.event.customFields.filter(
+    (f) => f.showInPdf && f.label.trim() && f.value.trim()
+  );
+  for (const f of visibleFields) {
+    lines.push(`${f.label}: ${f.value}`);
+  }
+
+  lines.push("");
+  lines.push("*Resumen económico:*");
+  if (doc.commercial.pdfOptions.pricingDisplay === "paquete_cerrado") {
+    lines.push(`• Propuesta integral (${doc.event.pax} PAX): ${formatClp(breakdown.subtotalBeforeDiscounts)}`);
+  } else {
+    lines.push(...breakdown.lines.map((l) => `• ${l.label}: ${formatClp(l.subtotal)}`));
+  }
 
   if (breakdown.matrimoniosClDiscountAmount > 0) {
     lines.push(`• Descuento Matrimonios.cl (3%): -${formatClp(breakdown.matrimoniosClDiscountAmount)}`);
@@ -547,7 +718,7 @@ export function buildWhatsAppSummary(
 
   lines.push("");
   lines.push(
-    `Plan de pagos: ${doc.commercial.paymentSchedule[0]}% (${formatClp(breakdown.installments[0].amount)}) / ${doc.commercial.paymentSchedule[1]}% (${formatClp(breakdown.installments[1].amount)}) / ${doc.commercial.paymentSchedule[2]}% (${formatClp(breakdown.installments[2].amount)})`
+    `Plan de pagos: ${breakdown.installments.map((i) => `${i.percentage}% (${formatClp(i.amount)})`).join(" / ")}`
   );
   lines.push(`Validez: ${doc.commercial.validityDays} días.`);
 

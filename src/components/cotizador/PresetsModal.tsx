@@ -3,7 +3,7 @@
 import React from "react";
 import { createBlankQuote, QUOTE_PRESETS } from "@/lib/cotizador/catalog";
 import type { QuoteDocumentV1 } from "@/lib/cotizador/types";
-import { IconSparkles, IconX } from "./Icons";
+import { IconListPlus, IconSparkles, IconX } from "./Icons";
 
 interface PresetsModalProps {
   open: boolean;
@@ -23,7 +23,7 @@ export default function PresetsModal({
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Cargar plantilla de referencia"
+      aria-label="Armar desde cero o cargar plantilla"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -33,9 +33,9 @@ export default function PresetsModal({
           <div className="flex items-center gap-2">
             <IconSparkles className="size-5 text-brand-gold" />
             <div>
-              <h2 className="ctz-display text-lg font-bold">Plantillas de Referencia</h2>
+              <h2 className="ctz-display text-lg font-bold">Inicio Rápido</h2>
               <p className="text-[11px] text-brand-cream/70">
-                Casos reales calibrados de Fuego de Patio (2026–2027)
+                Arma desde cero en modo libre o carga un caso calibrado
               </p>
             </div>
           </div>
@@ -50,6 +50,32 @@ export default function PresetsModal({
         </div>
 
         <div className="flex-1 space-y-2.5 overflow-y-auto p-4 sm:p-5">
+          {/* Blank Libre Mode FIRST */}
+          <button
+            type="button"
+            onClick={() => {
+              onSelect(createBlankQuote(), "Sin plantilla (Modo libre)");
+              onClose();
+            }}
+            className="flex w-full items-start gap-3 rounded-2xl border-2 border-brand-gold bg-brand-charcoal p-4 text-left text-brand-cream shadow-md transition hover:brightness-105 active:scale-[0.99]"
+          >
+            <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-gold text-brand-charcoal">
+              <IconListPlus className="size-5" />
+            </span>
+            <div>
+              <span className="block text-sm font-bold text-white">
+                + Armar desde cero (sin plantilla · Modo libre)
+              </span>
+              <p className="mt-0.5 text-xs leading-relaxed text-brand-cream/75">
+                Comienza en $0 sin datos fijos ni módulos forzados. Crea campos indexados, partidas a medida y bloques propios.
+              </p>
+            </div>
+          </button>
+
+          <p className="pt-2 text-[11px] font-bold uppercase tracking-wider text-brand-charcoal/55">
+            O cargar plantilla de referencia (opcional)
+          </p>
+
           {QUOTE_PRESETS.map((preset) => (
             <button
               key={preset.id}
@@ -76,17 +102,6 @@ export default function PresetsModal({
               </p>
             </button>
           ))}
-
-          <button
-            type="button"
-            onClick={() => {
-              onSelect(createBlankQuote(), "Cotización en blanco");
-              onClose();
-            }}
-            className="flex w-full items-center justify-center rounded-2xl border-2 border-dashed border-brand-charcoal/25 bg-white p-4 text-sm font-bold text-brand-charcoal transition hover:border-brand-gold hover:bg-brand-cream/30"
-          >
-            + Empezar cotización en blanco
-          </button>
         </div>
       </div>
     </div>
