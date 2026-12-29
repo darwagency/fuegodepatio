@@ -190,14 +190,14 @@ export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
       .map((key) => adicionalLabels[key]);
 
     const blocks: string[] = [
-      "¡Hola equipo de *Fuego de Patio*!",
+      "¡Hola equipo de *Fuego de Patio*! 🔥",
       "Me gustaría solicitar una cotización para mi evento. Les comparto los detalles:",
       "",
-      "*Datos de contacto*",
+      "👤 *Datos de contacto*",
       `• Nombre: ${nombre}`,
       `• Teléfono: ${telefono}`,
       "",
-      "*Detalles del evento*",
+      "📅 *Detalles del evento*",
       `• Tipo de evento: ${tipoEventoFinal}`,
       `• Fecha: ${formatFechaEs(formData.fecha)}`,
       `• Comuna: ${comuna}`,
@@ -206,18 +206,18 @@ export default function CotizarForm({ defaultServicio }: CotizarFormProps) {
     ];
 
     if (gastronomia.length > 0) {
-      blocks.push("", "*Propuesta gastronómica de interés*", ...gastronomia.map((item) => `• ${item}`));
+      blocks.push("", "🍖 *Propuesta gastronómica de interés*", ...gastronomia.map((item) => `• ${item}`));
     }
 
     if (adicionales.length > 0) {
-      blocks.push("", "*Servicios adicionales de interés*", ...adicionales.map((item) => `• ${item}`));
+      blocks.push("", "✨ *Servicios adicionales de interés*", ...adicionales.map((item) => `• ${item}`));
     }
 
     blocks.push("", "Quedo atento/a a su disponibilidad y propuesta. ¡Muchas gracias!");
 
     const message = blocks.join("\n");
     window.open(
-      `https://wa.me/56965252532?text=${encodeURIComponent(message)}`,
+      `https://api.whatsapp.com/send?phone=56965252532&text=${encodeURIComponent(message)}`,
       "_blank",
       "noopener,noreferrer"
     );

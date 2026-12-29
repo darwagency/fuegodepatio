@@ -706,7 +706,7 @@ export function buildWhatsAppSummary(
     greeting,
     `*${doc.commercial.pdfOptions.headerLabel || "COTIZACIÓN DE SERVICIO"}* (${doc.meta.quoteId} · v${doc.meta.version})`,
     "",
-    "*Detalles del evento*",
+    "📅 *Detalles del evento*",
     `• Propuesta: ${title}`,
     `• Tipo de evento: ${getEventTypeLabel(doc.event)}`,
     `• Fecha: ${formatDateEs(doc.event.date)}`,
@@ -730,7 +730,7 @@ export function buildWhatsAppSummary(
     lines.push(`• ${f.label.trim()}: ${f.value.trim()}`);
   }
 
-  lines.push("", "*Resumen de la propuesta*");
+  lines.push("", "🍖 *Resumen de la propuesta*");
   if (doc.commercial.pdfOptions.pricingDisplay === "paquete_cerrado") {
     lines.push(`• Propuesta integral (${doc.event.pax} PAX): ${formatClp(breakdown.subtotalBeforeDiscounts)}`);
   } else {
@@ -747,7 +747,7 @@ export function buildWhatsAppSummary(
     lines.push(`• Ajuste manual: ${formatClp(breakdown.manualAdjustment)}`);
   }
 
-  lines.push("", "*Inversión*");
+  lines.push("", "💰 *Inversión*");
   lines.push(`• Total Neto: *${formatClp(breakdown.neto)}* (${formatClp(breakdown.pricePerPax)} / PAX)`);
   if (doc.commercial.includeIva) {
     lines.push(`• IVA (19%): ${formatClp(breakdown.iva)}`);
@@ -758,7 +758,7 @@ export function buildWhatsAppSummary(
 
   lines.push(
     "",
-    "*Plan de pagos*",
+    "📌 *Plan de pagos*",
     `• ${breakdown.installments.map((i) => `${i.percentage}% (${formatClp(i.amount)})`).join("  |  ")}`,
     `• Validez de la propuesta: ${doc.commercial.validityDays} días corridos.`,
     "",
