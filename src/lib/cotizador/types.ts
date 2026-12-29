@@ -103,9 +103,11 @@ export interface QuoteEvent {
   clientName: string;
   eventTitle: string;
   eventType: EventType;
+  eventTypeCustom: string;
   date: string;
   timeRange: string;
   location: string;
+  workSpace: string;
   pax: number;
   contactPhone: string;
   contactEmail: string;

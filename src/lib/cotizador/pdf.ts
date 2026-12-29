@@ -8,7 +8,7 @@ import {
   MOCKTAILS_DESCRIPTION,
   STANDARD_COMMERCIAL_TERMS,
 } from "./catalog";
-import { buildQuoteFilename, formatClp, formatDateEs } from "./schema";
+import { buildQuoteFilename, formatClp, formatDateEs, getEventTypeLabel } from "./schema";
 import type { QuoteBreakdown, QuoteDocumentV1, QuoteLineCategory } from "./types";
 
 const CHARCOAL: [number, number, number] = [45, 32, 23];
@@ -219,7 +219,7 @@ export async function exportQuoteToPdf(
     ],
     [
       "Tipo de Evento",
-      pdfSafe(doc.event.eventType.charAt(0).toUpperCase() + doc.event.eventType.slice(1)),
+      pdfSafe(getEventTypeLabel(doc.event)),
       "Horario",
       pdfSafe(doc.event.timeRange || "Por confirmar"),
     ],
@@ -237,17 +237,27 @@ export async function exportQuoteToPdf(
     ],
   ];
 
+  const extraEventFields: Array<{ label: string; value: string }> = [];
+  if (doc.event.workSpace?.trim()) {
+    extraEventFields.push({
+      label: "Espacio de Trabajo",
+      value: doc.event.workSpace.trim(),
+    });
+  }
   const visibleCustomFields = doc.event.customFields.filter(
     (f) => f.showInPdf !== false && (f.label.trim() || f.value.trim())
   );
-  for (let i = 0; i < visibleCustomFields.length; i += 2) {
-    const f1 = visibleCustomFields[i];
-    const f2 = visibleCustomFields[i + 1];
+  for (const f of visibleCustomFields) {
+    extraEventFields.push({ label: f.label || "Campo", value: f.value || "-" });
+  }
+  for (let i = 0; i < extraEventFields.length; i += 2) {
+    const f1 = extraEventFields[i];
+    const f2 = extraEventFields[i + 1];
     eventRows.push([
-      pdfSafe(f1.label || "Campo"),
-      pdfSafe(f1.value || "-"),
-      f2 ? pdfSafe(f2.label || "Campo") : "",
-      f2 ? pdfSafe(f2.value || "-") : "",
+      pdfSafe(f1.label),
+      pdfSafe(f1.value),
+      f2 ? pdfSafe(f2.label) : "",
+      f2 ? pdfSafe(f2.value) : "",
     ]);
   }
 

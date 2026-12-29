@@ -91,6 +91,24 @@ export function formatDateEs(dateStr: string): string {
   }).format(dt);
 }
 
+const EVENT_TYPE_LABELS: Record<EventType, string> = {
+  matrimonio: "Matrimonio",
+  cumpleanos: "Cumpleaños",
+  corporativo: "Corporativo / Sindicato",
+  celebracion: "Celebración Familiar",
+  otro: "Otro",
+};
+
+export function getEventTypeLabel(
+  event: Pick<QuoteDocumentV1["event"], "eventType" | "eventTypeCustom">
+): string {
+  if (event.eventType === "otro") {
+    const custom = (event.eventTypeCustom || "").trim();
+    return custom ? `Otro (${custom})` : "Otro";
+  }
+  return EVENT_TYPE_LABELS[event.eventType] ?? event.eventType;
+}
+
 export function createDefaultQuote(presetId?: string): QuoteDocumentV1 {
   if (!presetId || presetId === "blank") {
     return createBlankQuote();
@@ -191,7 +209,9 @@ export function normalizeForExport(doc: QuoteDocumentV1): QuoteDocumentV1 {
       ...doc.event,
       clientName: doc.event.clientName.trim(),
       eventTitle: doc.event.eventTitle.trim(),
+      eventTypeCustom: (doc.event.eventTypeCustom ?? "").trim(),
       location: doc.event.location.trim(),
+      workSpace: (doc.event.workSpace ?? "").trim(),
       timeRange: doc.event.timeRange.trim(),
       contactPhone: doc.event.contactPhone.trim(),
       contactEmail: doc.event.contactEmail.trim(),
@@ -552,9 +572,11 @@ export function parseAndValidateQuoteJson(rawText: string): ParseQuoteResult {
       clientName: str(rawEvent.clientName),
       eventTitle: str(rawEvent.eventTitle),
       eventType: pickEnum(rawEvent.eventType, VALID_EVENT_TYPES, "otro"),
+      eventTypeCustom: str(rawEvent.eventTypeCustom),
       date: str(rawEvent.date, base.event.date),
       timeRange: str(rawEvent.timeRange, "Por confirmar"),
       location: str(rawEvent.location, ""),
+      workSpace: str(rawEvent.workSpace),
       pax: Math.max(1, Math.round(num(rawEvent.pax, 50, 1, 5000))),
       contactPhone: str(rawEvent.contactPhone),
       contactEmail: str(rawEvent.contactEmail),
@@ -674,23 +696,41 @@ export function buildWhatsAppSummary(
   doc: QuoteDocumentV1,
   breakdown: QuoteBreakdown
 ): string {
-  const title = doc.event.eventTitle || doc.event.clientName || doc.meta.quoteId;
+  const clientName = doc.event.clientName.trim();
+  const title = doc.event.eventTitle.trim() || clientName || doc.meta.quoteId;
+  const greeting = clientName
+    ? `¡Hola *${clientName}*! 🔥 Te compartimos tu propuesta de *Fuego de Patio*:`
+    : "¡Hola! 🔥 Te compartimos la propuesta de *Fuego de Patio*:";
+
   const lines: string[] = [
-    `*${doc.commercial.pdfOptions.headerLabel || "COTIZACIÓN FUEGO DE PATIO"}* (${doc.meta.quoteId} · v${doc.meta.version})`,
-    `Evento: ${title}`,
-    `Fecha: ${formatDateEs(doc.event.date)} · Lugar: ${doc.event.location || "Por confirmar"}`,
-    `Invitados: ${doc.event.pax} PAX`,
+    greeting,
+    `*${doc.commercial.pdfOptions.headerLabel || "COTIZACIÓN DE SERVICIO"}* (${doc.meta.quoteId} · v${doc.meta.version})`,
+    "",
+    "*Detalles del evento*",
+    `• Propuesta: ${title}`,
+    `• Tipo de evento: ${getEventTypeLabel(doc.event)}`,
+    `• Fecha: ${formatDateEs(doc.event.date)}`,
+    `• Comuna / Lugar: ${doc.event.location.trim() || "Por confirmar"}`,
   ];
+
+  if (doc.event.workSpace?.trim()) {
+    lines.push(`• Espacio donde se trabajará: ${doc.event.workSpace.trim()}`);
+  }
+
+  lines.push(`• Invitados: ${doc.event.pax} PAX`);
+
+  if (doc.event.contactPhone.trim()) {
+    lines.push(`• Teléfono contacto: ${doc.event.contactPhone.trim()}`);
+  }
 
   const visibleFields = doc.event.customFields.filter(
     (f) => f.showInPdf && f.label.trim() && f.value.trim()
   );
   for (const f of visibleFields) {
-    lines.push(`${f.label}: ${f.value}`);
+    lines.push(`• ${f.label.trim()}: ${f.value.trim()}`);
   }
 
-  lines.push("");
-  lines.push("*Resumen económico:*");
+  lines.push("", "*Resumen de la propuesta*");
   if (doc.commercial.pdfOptions.pricingDisplay === "paquete_cerrado") {
     lines.push(`• Propuesta integral (${doc.event.pax} PAX): ${formatClp(breakdown.subtotalBeforeDiscounts)}`);
   } else {
@@ -707,20 +747,23 @@ export function buildWhatsAppSummary(
     lines.push(`• Ajuste manual: ${formatClp(breakdown.manualAdjustment)}`);
   }
 
-  lines.push("");
-  lines.push(`*Total Neto:* ${formatClp(breakdown.neto)} (${formatClp(breakdown.pricePerPax)} / PAX)`);
+  lines.push("", "*Inversión*");
+  lines.push(`• Total Neto: *${formatClp(breakdown.neto)}* (${formatClp(breakdown.pricePerPax)} / PAX)`);
   if (doc.commercial.includeIva) {
-    lines.push(`IVA (19%): ${formatClp(breakdown.iva)}`);
-    lines.push(`*Total con IVA:* ${formatClp(breakdown.total)}`);
+    lines.push(`• IVA (19%): ${formatClp(breakdown.iva)}`);
+    lines.push(`• Total con IVA: *${formatClp(breakdown.total)}*`);
   } else {
     lines.push("_(Valores netos, no incluyen IVA)_");
   }
 
-  lines.push("");
   lines.push(
-    `Plan de pagos: ${breakdown.installments.map((i) => `${i.percentage}% (${formatClp(i.amount)})`).join(" / ")}`
+    "",
+    "*Plan de pagos*",
+    `• ${breakdown.installments.map((i) => `${i.percentage}% (${formatClp(i.amount)})`).join("  |  ")}`,
+    `• Validez de la propuesta: ${doc.commercial.validityDays} días corridos.`,
+    "",
+    "¿Qué te parece? Quedamos atentos para ajustar cualquier detalle o confirmar tu fecha. ¡Saludos de *Fuego de Patio*!"
   );
-  lines.push(`Validez: ${doc.commercial.validityDays} días.`);
 
   return lines.join("\n");
 }

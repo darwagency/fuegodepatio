@@ -42,6 +42,14 @@ export const QUICK_CUSTOM_FIELD_PRESETS = [
   "Temática / Dress code",
 ] as const;
 
+export const WORK_SPACE_OPTIONS = [
+  "Parcela / Aire libre",
+  "Quincho",
+  "Salón / Centro de eventos",
+  "Domicilio particular / Patio",
+  "Otro",
+] as const;
+
 export const QUICK_CUSTOM_SECTION_PRESETS = [
   {
     title: "Menú Infantil",
@@ -720,8 +728,10 @@ export function clonePricing(): PricingConfig {
 
 function makeBaseDoc(overrides: {
   meta: QuoteDocumentV1["meta"];
-  event: Omit<QuoteDocumentV1["event"], "customFields"> & {
+  event: Omit<QuoteDocumentV1["event"], "customFields" | "eventTypeCustom" | "workSpace"> & {
     customFields?: QuoteDocumentV1["event"]["customFields"];
+    eventTypeCustom?: string;
+    workSpace?: string;
   };
   format: QuoteFormat;
   menu: Omit<QuoteDocumentV1["menu"], "cocktail"> & {
@@ -744,6 +754,8 @@ function makeBaseDoc(overrides: {
     meta: overrides.meta,
     event: {
       ...overrides.event,
+      eventTypeCustom: overrides.event.eventTypeCustom ?? "",
+      workSpace: overrides.event.workSpace ?? "",
       customFields: overrides.event.customFields ?? [],
     },
     format: overrides.format,

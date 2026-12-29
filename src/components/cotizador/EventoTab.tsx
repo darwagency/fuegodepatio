@@ -5,6 +5,7 @@ import {
   createBlankQuote,
   FORMAT_CATALOG,
   QUICK_CUSTOM_FIELD_PRESETS,
+  WORK_SPACE_OPTIONS,
 } from "@/lib/cotizador/catalog";
 import { formatClp } from "@/lib/cotizador/schema";
 import type {
@@ -380,12 +381,17 @@ export default function EventoTab({
             <select
               id="ctz-event-type"
               value={doc.event.eventType}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextType = e.target.value as EventType;
                 onChange((prev) => ({
                   ...prev,
-                  event: { ...prev.event, eventType: e.target.value as EventType },
-                }))
-              }
+                  event: {
+                    ...prev.event,
+                    eventType: nextType,
+                    eventTypeCustom: nextType === "otro" ? prev.event.eventTypeCustom : "",
+                  },
+                }));
+              }}
               className="min-h-11 w-full rounded-xl border border-brand-charcoal/20 bg-white px-3.5 text-sm focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30"
             >
               {EVENT_TYPES.map((t) => (
@@ -413,6 +419,30 @@ export default function EventoTab({
               className="min-h-11 w-full rounded-xl border border-brand-charcoal/20 px-3.5 text-sm focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30"
             />
           </div>
+
+          {doc.event.eventType === "otro" && (
+            <div className="space-y-1 sm:col-span-2">
+              <label
+                htmlFor="ctz-event-type-custom"
+                className="text-xs font-semibold text-brand-charcoal/75"
+              >
+                Especifica el tipo de evento
+              </label>
+              <input
+                id="ctz-event-type-custom"
+                type="text"
+                value={doc.event.eventTypeCustom}
+                onChange={(e) =>
+                  onChange((prev) => ({
+                    ...prev,
+                    event: { ...prev.event, eventTypeCustom: e.target.value },
+                  }))
+                }
+                placeholder="Ej: Aniversario, graduación, bautizo..."
+                className="min-h-11 w-full rounded-xl border border-brand-charcoal/20 px-3.5 text-sm focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30"
+              />
+            </div>
+          )}
 
           <div className="space-y-1">
             <label htmlFor="ctz-location" className="text-xs font-semibold text-brand-charcoal/75">
@@ -451,6 +481,68 @@ export default function EventoTab({
               className="min-h-11 w-full rounded-xl border border-brand-charcoal/20 px-3.5 text-sm focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30"
             />
           </div>
+
+          {(() => {
+            const presetSpaces = WORK_SPACE_OPTIONS.filter((o) => o !== "Otro") as readonly string[];
+            const currentWs = doc.event.workSpace ?? "";
+            const isPresetWs = currentWs === "" || presetSpaces.includes(currentWs);
+            const selectValue = isPresetWs ? currentWs : "Otro";
+            return (
+              <>
+                <div className={`space-y-1 ${selectValue === "Otro" ? "" : "sm:col-span-2"}`}>
+                  <label htmlFor="ctz-workspace" className="text-xs font-semibold text-brand-charcoal/75">
+                    Espacio donde se trabajará
+                  </label>
+                  <select
+                    id="ctz-workspace"
+                    value={selectValue}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      onChange((prev) => ({
+                        ...prev,
+                        event: { ...prev.event, workSpace: val },
+                      }));
+                    }}
+                    className="min-h-11 w-full rounded-xl border border-brand-charcoal/20 bg-white px-3.5 text-sm focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30"
+                  >
+                    <option value="">Selecciona el espacio (opcional)</option>
+                    {WORK_SPACE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectValue === "Otro" && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="ctz-workspace-custom"
+                      className="text-xs font-semibold text-brand-charcoal/75"
+                    >
+                      Especifica el espacio
+                    </label>
+                    <input
+                      id="ctz-workspace-custom"
+                      type="text"
+                      value={currentWs === "Otro" ? "" : currentWs}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          event: {
+                            ...prev.event,
+                            workSpace: e.target.value.length > 0 ? e.target.value : "Otro",
+                          },
+                        }))
+                      }
+                      placeholder="Ej: Viña, playa, terraza, galpón..."
+                      className="min-h-11 w-full rounded-xl border border-brand-charcoal/20 px-3.5 text-sm focus:border-brand-gold focus:outline-none focus:ring-2 focus:ring-brand-gold/30"
+                    />
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           <div className="space-y-1">
             <label htmlFor="ctz-phone" className="text-xs font-semibold text-brand-charcoal/75">
