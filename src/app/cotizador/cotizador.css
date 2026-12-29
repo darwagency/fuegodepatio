@@ -1,0 +1,47 @@
+.cotizador-app {
+  min-height: 100svh;
+  background-color: var(--brand-cream);
+  color: var(--brand-charcoal);
+}
+
+/* Override unlayered global section h2 / h1-h3 rules inside the internal tool */
+.cotizador-app section h2,
+.cotizador-app h2.ctz-heading {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.cotizador-app h3.ctz-subheading {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+}
+
+.cotizador-app .ctz-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+/* Prevent iOS Safari zoom on input focus */
+@media (max-width: 767px) {
+  .cotizador-app input,
+  .cotizador-app select,
+  .cotizador-app textarea {
+    font-size: 16px;
+  }
+
+  .cotizador-app .section-pad p {
+    max-inline-size: 100%;
+  }
+}
+
+.cotizador-safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.cotizador-tabular {
+  font-variant-numeric: tabular-nums;
+}
